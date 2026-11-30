@@ -1120,13 +1120,22 @@ const UI = {
   async journalAdd() {
     const text = $("jr-text").value.trim();
     if (!text) { toast("Введите текст записи", true); return; }
+    const payload = {
+      text, user: $("jr-user").value.trim(),
+      minutes: parseInt($("jr-min").value || "0", 10), source: "manual",
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (this._pendingJournal?.fingerprint !== fingerprint) {
+      const values = crypto.getRandomValues(new Uint8Array(16));
+      const id = Array.from(values, byte => byte.toString(16).padStart(2, "0")).join("");
+      this._pendingJournal = { fingerprint, id };
+    }
+    const requestId = this._pendingJournal.id;
     try {
-      await apiPost("journaladd", {
-        text,
-        user: $("jr-user").value.trim(),
-        minutes: parseInt($("jr-min").value || "0", 10),
-        source: "manual",
-      });
+      const result = await apiPost("journaladd", { ...payload, request_id: requestId });
+      if (!result.ok) throw new Error(result.error || "Запись не подтверждена");
+      if (this._pendingJournal?.id !== requestId) return;
+      this._pendingJournal = null;
       $("jr-text").value = ""; $("jr-min").value = "";
       toast("Запись добавлена");
       this.loadJournal();

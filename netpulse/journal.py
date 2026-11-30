@@ -7,6 +7,8 @@ runbook (выполнение кнопок), backup (проверки бэкап
 import logging
 from datetime import datetime
 
+from .cluster_journal import JournalGateway, JournalUnavailable
+
 logger = logging.getLogger(__name__)
 
 
@@ -19,10 +21,11 @@ class WorkJournal:
 
     def __init__(self, service):
         self.svc = service
+        self.gateway = JournalGateway.from_env()
 
     # ---------- запись ----------
 
-    def add(self, text, source="manual", host=None, user_name=None, minutes=0):
+    def add(self, text, source="manual", host=None, user_name=None, minutes=0, request_id=None):
         text = (text or "").strip()
         if not text:
             return {"ok": False, "error": "пустой текст записи"}
@@ -30,6 +33,13 @@ class WorkJournal:
             minutes = max(0, int(minutes or 0))
         except (ValueError, TypeError):
             minutes = 0
+
+        if self.gateway:
+            try:
+                return self.gateway.add(text=text[:4000], source=str(source)[:16], host=str(host or "")[:255],
+                                        user_name=str(user_name or "")[:80], minutes=minutes, request_id=request_id)
+            except JournalUnavailable as error:
+                return {"ok": False, "error": str(error), "status": error.status}
 
         host_id = None
         if host:
@@ -62,12 +72,19 @@ class WorkJournal:
             entry_id = int(entry_id)
         except (ValueError, TypeError):
             return {"ok": False, "error": "нужен числовой id"}
+        if self.gateway:
+            try:
+                return self.gateway.delete(entry_id)
+            except JournalUnavailable as error:
+                return {"ok": False, "error": str(error), "status": error.status}
         n = self.svc.db.execute("DELETE FROM journal WHERE id = ?", (entry_id,))
         return {"ok": bool(n), "deleted": entry_id}
 
     # ---------- выборки ----------
 
     def list_entries(self, limit=150, source=None, q=None):
+        if self.gateway:
+            return self.gateway.list(limit, source, q)
         limit = min(max(int(limit or 150), 1), 500)
         sql = """SELECT j.id, j.timestamp, j.source, j.user_name, j.text,
                         j.minutes, COALESCE(h.name, '') AS host
@@ -90,6 +107,8 @@ class WorkJournal:
             days = min(max(int(days or 30), 1), 365)
         except (ValueError, TypeError):
             days = 30
+        if self.gateway:
+            return self.gateway.report(days)
         db = self.svc.db
 
         totals = db.execute(

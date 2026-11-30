@@ -122,12 +122,17 @@ class BackupWatch:
         """Раз в месяц напоминает проверить восстановление из копии."""
         if not cfg.get("drill_reminder", True) or datetime.now().day != 1:
             return
-        recent = self.svc.db.execute(
-            """SELECT id FROM journal
-               WHERE timestamp > datetime('now','localtime','-31 days')
-                 AND (text LIKE '%реставрац%' OR text LIKE '%восстановлен%'
-                      OR text LIKE '%drill%' OR text LIKE '%учени%')
-               LIMIT 1""", fetch=True)
+        journal = getattr(getattr(self.svc, "journal", None), "gateway", None)
+        if journal:
+            recent = any(journal.list(limit=1, q=term, hours=31*24)
+                         for term in ("реставрац", "восстановлен", "drill", "учени"))
+        else:
+            recent = self.svc.db.execute(
+                """SELECT id FROM journal
+                   WHERE timestamp > datetime('now','localtime','-31 days')
+                     AND (text LIKE '%реставрац%' OR text LIKE '%восстановлен%'
+                          OR text LIKE '%drill%' OR text LIKE '%учени%')
+                   LIMIT 1""", fetch=True)
         if not recent:
             try:
                 self.svc.push_alert(

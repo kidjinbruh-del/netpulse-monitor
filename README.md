@@ -1,5 +1,7 @@
 # NetPulse — центр сетевого мониторинга и автоматизации ИТ-отдела
 
+Серверный кластер: [пилот горячего резерва для телеметрии](docs/CLUSTER.md).
+
 Локальный стенд P2P: [Rust-движок и настройка узлов](docs/RUST_MESH.md).
 
 ![Version](https://img.shields.io/badge/version-2.7.1-blue)
