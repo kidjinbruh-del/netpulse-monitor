@@ -98,7 +98,7 @@ class ProcessMonitor:
         self.svc = service
         self._lock = threading.RLock()
         self._seen_endpoints = {}          # (pid, ip:port) -> ts
-        self._scan_window = defaultdict(set)   # rip -> set(port)
+        self._scan_window = defaultdict(dict)  # rip -> {port: ts}
         self._last_alert = defaultdict(float)  # rate-limit ключей
         self._io_last = {}                 # pid -> io bytes total
         self.processes = {}                # pid -> {"name","conns","est","io_kbps"}
@@ -124,6 +124,16 @@ class ProcessMonitor:
         scan_threshold = int(self.svc.cfg.get("security", {}).get("scan_detection_threshold", 15))
         ids_on = bool(self.svc.cfg.get("ids", {}).get("enabled", True))
 
+        # Окно детекта скана должно реально истекать, иначе старые порты
+        # копятся и вызывают ложные срабатывания через часы.
+        for remote_ip in list(self._scan_window):
+            ports = self._scan_window[remote_ip]
+            for port, ts in list(ports.items()):
+                if now - ts > window:
+                    del ports[port]
+            if not ports:
+                del self._scan_window[remote_ip]
+
         per_pid = defaultdict(lambda: {"conns": 0, "est": 0})
         seen_now = {}
         events = []
@@ -147,7 +157,7 @@ class ProcessMonitor:
                     "suspicious": c.raddr.port in suspicious_ports,
                 })
                 if ids_on and not c.raddr.ip.startswith(("127.", "::1")):
-                    self._scan_window[c.raddr.ip].add(c.raddr.port)
+                    self._scan_window[c.raddr.ip][c.raddr.port] = now
                     if len(self._scan_window[c.raddr.ip]) >= scan_threshold:
                         self._raise_ids(
                             "PORT_SCAN",
@@ -667,6 +677,13 @@ class RawCaptureService:
     def stop(self):
         self.running = False
         self._stop.set()
+        thread = getattr(self, "_thread", None)
+        if thread is not None and thread is not threading.current_thread():
+            try:
+                thread.join(timeout=3.0)   # сокет нельзя закрыть посреди recv()
+            except Exception:
+                pass
+        self._thread = None
         try:
             if self._sock:
                 self._sock.ioctl(socket.SIO_RCVALL, socket.RCVALL_OFF)
@@ -736,11 +753,11 @@ class QuotaManager:
 
         day = self.svc.db.execute(
             """SELECT SUM(bytes_in_delta + bytes_out_delta) AS b FROM traffic
-               WHERE timestamp > datetime('now','localtime','start of day')""",
+               WHERE datetime(timestamp )> datetime('now','localtime','start of day')""",
             fetch=True)
         month = self.svc.db.execute(
             """SELECT SUM(bytes_in_delta + bytes_out_delta) AS b FROM traffic
-               WHERE timestamp > datetime('now','localtime','start of month')""",
+               WHERE datetime(timestamp )> datetime('now','localtime','start of month')""",
             fetch=True)
 
         q = self.svc.cfg.get("quota", {})
@@ -791,7 +808,20 @@ class MonitorService:
         )
         self.pinger.set_db_callback(self._save_pings)
 
-        ai_cfg = dict(config.get("ai", {}))
+        flat_ai = dict(config.get("ai", {}) or {})
+        ai_cfg = dict(flat_ai)
+        # Оркестратор читает вложенные секции traffic/predictive, а конфиг
+        # хранит плоские ключи — пробрасываем их в оба агента.
+        traffic_cfg = dict(flat_ai.get("traffic") or {})
+        predictive_cfg = dict(flat_ai.get("predictive") or {})
+        for key in ("features", "anomaly_threshold"):
+            if key in flat_ai:
+                traffic_cfg.setdefault(key, flat_ai[key])
+        for key in ("enabled", "history_window"):
+            if key in flat_ai:
+                predictive_cfg.setdefault(key, flat_ai[key])
+        ai_cfg["traffic"] = traffic_cfg
+        ai_cfg["predictive"] = predictive_cfg
         self.ai = AIOrchestrator(
             config=ai_cfg,
             alert_callback=self._on_ai_alert,
@@ -970,6 +1000,17 @@ class MonitorService:
                 stopper()
             except Exception:
                 pass
+        # Дождаться фоновых циклов до закрытия БД: иначе потоки могут писать
+        # в уже закрытое соединение и потерять последние данные.
+        for thread in list(self._threads) + [
+                getattr(mod, "_thread", None) for mod in (
+                    self.notifications, self.pinger, self.ai, self.mtr,
+                    self.capture, self.watchdog, self.backupwatch, self.planner)]:
+            if thread is not None and thread is not threading.current_thread():
+                try:
+                    thread.join(timeout=1.0)
+                except Exception:
+                    pass
         try:
             self._flush_traffic()
         except Exception:
@@ -1188,7 +1229,7 @@ class MonitorService:
             f"""SELECT strftime('{fmt}', timestamp) AS bucket,
                        AVG(speed) AS kbps, SUM(bytes_in_delta) AS din, SUM(bytes_out_delta) AS dout
                 FROM traffic
-                WHERE timestamp > datetime('now','localtime', ?)
+                WHERE datetime(timestamp )> datetime('now','localtime', ?)
                 GROUP BY bucket ORDER BY bucket""",
             (f"-{int(hours*60)} minutes",), fetch=True) or []
         rows_p = self.db.execute(
@@ -1196,7 +1237,7 @@ class MonitorService:
                        AVG(ping_ms) AS ping, AVG(jitter) AS jitter,
                        AVG(loss)*100.0 AS loss
                 FROM pings
-                WHERE timestamp > datetime('now','localtime', ?)
+                WHERE datetime(timestamp )> datetime('now','localtime', ?)
                 GROUP BY bucket ORDER BY bucket""",
             (f"-{int(hours*60)} minutes",), fetch=True) or []
         pmap = {r["bucket"]: r for r in rows_p}
@@ -1302,24 +1343,33 @@ class MonitorService:
 
     # ---------- алерты ----------
 
-    def push_alert(self, alert_type, message, source, rate=0):
+    def push_alert(self, alert_type, message, source, rate=0, key=None):
         now = time.time()
-        rl_key = f"{source}:{alert_type}"
-        if rate and now - self._alert_rl.get(rl_key, 0) < rate:
-            return
-        self._alert_rl[rl_key] = now
-        try:
-            self.db.execute(
-                """INSERT INTO alerts (timestamp, alert_type, message, source)
-                   VALUES (?,?,?,?)""",
-                (_now_iso(), alert_type, message, source))
-            with self._lock:
+        # key — идентификатор объекта (задача, ресурс), чтобы один алерт
+        # в сутки не скрывал просрочки остальных объектов того же типа.
+        rl_key = f"{source}:{alert_type}" + (f":{key}" if key else "")
+        with self._lock:
+            if rate and now - self._alert_rl.get(rl_key, 0) < rate:
+                return
+            try:
+                written = self.db.execute(
+                    """INSERT INTO alerts (timestamp, alert_type, message, source)
+                       VALUES (?,?,?,?)""",
+                    (_now_iso(), alert_type, message, source))
+                if written is None:
+                    # БД не записала алерт — не «съедаем» лимит, алерт можно повторить.
+                    return
+                self._alert_rl[rl_key] = now
                 self.live_alerts.appendleft({
                     "timestamp": _now_iso(), "type": alert_type,
                     "message": message, "source": source})
+            except Exception as e:
+                logger.info(f"[alerts] {e}")
+                return
+        try:
             self.notify_external(alert_type, message)
         except Exception as e:
-            logger.info(f"[alerts] {e}")
+            logger.info(f"[alerts] notify: {e}")
 
     def notify_external(self, alert_type, message):
         return self.notifications.enqueue(alert_type, message)
@@ -1379,11 +1429,11 @@ class MonitorService:
         traffic = self.db.execute(
             """SELECT timestamp, speed, bytes_in_delta AS bytes_in, bytes_out_delta AS bytes_out
                FROM traffic
-               WHERE speed IS NOT NULL AND timestamp > datetime('now','localtime','-3 hours')
+               WHERE speed IS NOT NULL AND datetime(timestamp )> datetime('now','localtime','-3 hours')
                ORDER BY timestamp DESC LIMIT 800""", fetch=True) or []
         pings = self.db.execute(
             """SELECT timestamp, ping_ms, jitter FROM pings
-               WHERE ping_ms IS NOT NULL AND timestamp > datetime('now','localtime','-3 hours')
+               WHERE ping_ms IS NOT NULL AND datetime(timestamp )> datetime('now','localtime','-3 hours')
                ORDER BY timestamp DESC LIMIT 800""", fetch=True) or []
         pmap = {p["timestamp"][:19]: p for p in pings}
         out = []
@@ -1407,13 +1457,16 @@ class MonitorService:
             merge_updates(candidate, updates)
             if not save_config(candidate):
                 raise ValueError('Не удалось сохранить настройки')
-            self.cfg.update(candidate)
+            # Сливаем в существующие словари: AIOrchestrator держит ссылку на
+            # ai-конфиг, а подмена dict обновлением .update() её разрывала.
+            merge_updates(self.cfg, candidate)
         try:
             self.pinger.set_target(self.cfg.get("ping_target", "8.8.8.8"))
             self.pinger.set_thresholds(self._alert_thresholds())
         except Exception as e:
             logger.warning(f"apply_settings: пингер не обновлён: {e}")
         try:
+            self.ai.config = self.cfg.get("ai", {})
             self.ai.set_enabled(bool(self.cfg.get("ai", {}).get("enabled", True)))
             th = float(self.cfg.get("ai", {}).get("anomaly_threshold", 0.6))
             self.ai.traffic_agent.anomaly_threshold = th
@@ -1435,7 +1488,7 @@ class MonitorService:
             logger.debug("mtr_history table: %s", e)
         return self.db.execute(
             """SELECT ts, target, hop, ip, loss_pct, avg_ms FROM mtr_history
-               WHERE ts > datetime('now','localtime', ? || ' hours')
+               WHERE datetime(ts )> datetime('now','localtime', ? || ' hours')
                ORDER BY id ASC""", (f"-{hours}",), fetch=True) or []
 
     def sla_period(self, days=30):
@@ -1450,12 +1503,12 @@ class MonitorService:
             offs = self.db.execute(
                 """SELECT COUNT(*) AS n FROM events
                    WHERE host_id = ? AND kind IN ('OFFLINE','WATCH_OFFLINE')
-                     AND timestamp > datetime('now','localtime', ?)""",
+                     AND datetime(timestamp )> datetime('now','localtime', ?)""",
                 (h["id"], since), fetch=True) or [{}]
             ons = self.db.execute(
                 """SELECT COUNT(*) AS n FROM events
                    WHERE host_id = ? AND kind = 'ONLINE'
-                     AND timestamp > datetime('now','localtime', ?)""",
+                     AND datetime(timestamp )> datetime('now','localtime', ?)""",
                 (h["id"], since), fetch=True) or [{}]
             n_off = (offs[0]["n"] if offs else 0) or 0
             n_on = (ons[0]["n"] if ons else 0) or 0
@@ -1527,7 +1580,7 @@ class MonitorService:
                 rows = self.db.execute(
                     """SELECT id, alert_type, message, source, timestamp FROM alerts
                        WHERE acknowledged = 0
-                         AND timestamp <= datetime('now','localtime', ? || ' minutes')""",
+                         AND datetime(timestamp) <= datetime('now','localtime', ? || ' minutes')""",
                     (f"-{timeout_min}",), fetch=True) or []
                 for r in rows:
                     if r["id"] in notified:
@@ -1536,21 +1589,37 @@ class MonitorService:
                     self.notify_external(
                         f"ЭСКАЛАЦИЯ: {r['alert_type']}",
                         f"{r['message']} (с {r['timestamp']})")
+                # Ограничить множество только активными алертами: иначе оно
+                # растёт бесконечно и удерживает id давно закрытых алертов.
+                notified.intersection_update(r["id"] for r in rows)
             except Exception as e:
                 logger.info(f"[escalate] {e}")
             self._stop_event.wait(600)
 
+    @staticmethod
+    def _weekly_due(now, wr, last_sent):
+        """Отчёт считается просроченным в течение 2 ч после нужной минуты —
+        точное совпадение %H:%M терялось при дрейфе цикла."""
+        from datetime import timedelta
+        day = str(wr.get("day", "mon")).lower()[:3]
+        clock = str(wr.get("time", "08:00")).strip()
+        try:
+            hh, mm = (int(part) for part in clock.split(":")[:2])
+        except (ValueError, TypeError):
+            hh, mm = 8, 0
+        scheduled = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        return (now.strftime("%a").lower().startswith(day)
+                and timedelta(0) <= now - scheduled < timedelta(hours=2)
+                and now.timestamp() - last_sent > 6 * 86400)
+
     def _weekly_report_loop(self):
+        last_sent = 0
         while not self._stop_event.is_set():
             # авто-отчёт раз в неделю по расписанию
             try:
-                from datetime import timedelta
                 now = datetime.now()
                 wr = self.cfg.get("report", {}).get("weekly", {}) or {}
-                day = (str(wr.get("day", "mon")).lower()[:3])
-                clock = str(wr.get("time", "08:00")).strip()
-                if now.strftime("%a").lower().startswith(day) and \
-                        now.strftime("%H:%M") == clock:
+                if self._weekly_due(now, wr, last_sent):
                     text = self._weekly_report_text()
                     em = self.cfg.get("email", {}) or {}
                     to = wr.get("to_email") or em.get("to") or ""
@@ -1559,7 +1628,8 @@ class MonitorService:
                     wh = self.cfg.get("webhook", {}) or {}
                     if wh.get("enabled") and wh.get("url"):
                         self._send_report_webhook(wh.get("url"), text)
-                    self._stop_event.wait(86400)
+                    last_sent = now.timestamp()
+                    self._stop_event.wait(3600)
             except Exception as e:
                 logger.info(f"[weekly] {e}")
             self._stop_event.wait(60)
@@ -1580,7 +1650,7 @@ class MonitorService:
         lines.append("")
         alerts = self.db.execute(
             "SELECT alert_type, COUNT(*) AS n FROM alerts "
-            "WHERE timestamp > datetime('now','localtime','-7 days') "
+            "WHERE datetime(timestamp )> datetime('now','localtime','-7 days') "
             "GROUP BY alert_type ORDER BY n DESC LIMIT 10", fetch=True) or []
         if alerts:
             lines.append("Алерты за неделю:")

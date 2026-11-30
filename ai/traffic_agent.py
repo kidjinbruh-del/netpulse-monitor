@@ -120,8 +120,10 @@ class TrafficAIAgent:
                 prediction = self.model.predict(X_scaled)
                 score = self.model.score_samples(X_scaled)[0]
                 
-                # Нормализация скор
-                normalized_score = 1 / (1 + np.exp(-score))
+                # score_samples у IsolationForest МЕНЬШЕ для выбросов.
+                # Сигмоида от -score даёт ВЫСОКУЮ уверенность для аномалий,
+                # чтобы порог 0.6 работал в ожидаемом направлении.
+                normalized_score = 1 / (1 + np.exp(score))
                 
                 result["score"] = float(normalized_score)
                 result["features"] = {f: data.get(f, 0) for f in self.features_used}

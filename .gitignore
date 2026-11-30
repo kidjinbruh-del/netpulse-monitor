@@ -29,8 +29,6 @@ AGENTS.md
 TASK_*.md
 .deep-copilot/
 
-# Бинарники CryptoPro (данные сервиса, не код)
-netpulse/p2p_core/services/certstool/*.exe
 
 # Local integration credentials and private CAs
 .env
@@ -41,5 +39,7 @@ test-results/
 playwright-report/
 
 .local-toolchain/
-rust_engine/target/
 rust_cluster/target/
+
+# Build output from pre-cluster checkouts
+rust_engine/target/

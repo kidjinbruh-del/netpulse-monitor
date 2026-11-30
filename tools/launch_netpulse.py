@@ -17,8 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 LOGS = ROOT / 'logs'
-MODULES = ('psutil', 'numpy', 'pandas', 'sklearn', 'fastapi', 'uvicorn',
-           'websockets', 'msgpack', 'pydantic', 'yaml', 'watchdog', 'colorama')
+MODULES = ('psutil', 'numpy', 'pandas', 'sklearn')
 
 
 def endpoint():

@@ -115,14 +115,14 @@ class WorkJournal:
             """SELECT COUNT(*) AS entries,
                       COALESCE(SUM(minutes), 0) AS minutes
                FROM journal
-               WHERE timestamp > datetime('now','localtime', ? || ' days')""",
+               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')""",
             (f"-{days}",), fetch=True) or [{}]
         totals = totals[0]
 
         by_source = db.execute(
             """SELECT source, COUNT(*) AS n, COALESCE(SUM(minutes),0) AS minutes
                FROM journal
-               WHERE timestamp > datetime('now','localtime', ? || ' days')
+               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')
                GROUP BY source ORDER BY n DESC""", (f"-{days}",),
             fetch=True) or []
 
@@ -130,7 +130,7 @@ class WorkJournal:
             """SELECT COALESCE(user_name,'(без имени)') AS who, COUNT(*) AS n,
                       COALESCE(SUM(minutes),0) AS minutes
                FROM journal
-               WHERE timestamp > datetime('now','localtime', ? || ' days')
+               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')
                GROUP BY who ORDER BY minutes DESC, n DESC LIMIT 7""",
             (f"-{days}",), fetch=True) or []
 
@@ -138,7 +138,7 @@ class WorkJournal:
             """SELECT COALESCE(h.name, '(не указана)') AS host,
                       COUNT(*) AS n, COALESCE(SUM(j.minutes),0) AS minutes
                FROM journal j LEFT JOIN hosts h ON h.id = j.host_id
-               WHERE j.timestamp > datetime('now','localtime', ? || ' days')
+               WHERE datetime(j.timestamp )> datetime('now','localtime', ? || ' days')
                GROUP BY host ORDER BY n DESC LIMIT 7""",
             (f"-{days}",), fetch=True) or []
 
@@ -146,7 +146,7 @@ class WorkJournal:
             """SELECT date(timestamp) AS day, COUNT(*) AS n,
                       COALESCE(SUM(minutes),0) AS minutes
                FROM journal
-               WHERE timestamp > datetime('now','localtime', ? || ' days')
+               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')
                GROUP BY day ORDER BY day""", (f"-{days}",), fetch=True) or []
 
         return {

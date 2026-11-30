@@ -75,7 +75,8 @@ class SecurityScanner:
                 )
             
             for line in result.stdout.split('\n'):
-                if ':' in line and '.' in line:
+                # ':' есть и в IPv6 — старый фильтр по '.' терял такие соединения.
+                if ':' in line:
                     parts = line.split()
                     if len(parts) >= 4:
                         try:
@@ -296,10 +297,17 @@ class SecurityScanner:
                                 try:
                                     with open(os.path.join(dir_path, file), 'r', encoding='utf-8') as f:
                                         content = f.read()
-                                        if 'Exec=' in content:
+                                        exec_line = next(
+                                            (line for line in content.splitlines()
+                                             if line.startswith("Exec=")), "")
+                                        cmd = exec_line[5:]
+                                        bad_markers = (
+                                            "/tmp/", "/dev/shm/", "curl ", "wget ",
+                                            "python -c", "bash -c", "sh -c")
+                                        if any(marker in cmd for marker in bad_markers):
                                             suspicious.append({
-                                                "entry": f"{file} в {dir_path}",
-                                                "reason": "Автозагрузка",
+                                                "entry": f"{file} в {dir_path}: {cmd[:60]}",
+                                                "reason": "Подозрительная команда в автозагрузке",
                                                 "severity": "MEDIUM"
                                             })
                                 except:

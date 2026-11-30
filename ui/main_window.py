@@ -646,8 +646,8 @@ class App:
         try:
             avg_stats = self.db_manager.execute(
                 """SELECT 
-                    (SELECT AVG(speed) FROM traffic WHERE timestamp > datetime('now','localtime','-1 hour')) as avg_speed,
-                    (SELECT AVG(ping_ms) FROM pings WHERE timestamp > datetime('now','localtime','-1 hour') AND loss = 0 AND ping_ms IS NOT NULL) as avg_ping
+                    (SELECT AVG(speed) FROM traffic WHERE datetime(timestamp )> datetime('now','localtime','-1 hour')) as avg_speed,
+                    (SELECT AVG(ping_ms) FROM pings WHERE datetime(timestamp )> datetime('now','localtime','-1 hour') AND loss = 0 AND ping_ms IS NOT NULL) as avg_ping
                 """,
                 fetch=True
             )

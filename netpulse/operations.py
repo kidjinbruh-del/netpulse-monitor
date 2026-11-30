@@ -33,6 +33,8 @@ class Operations:
                 CREATE TABLE IF NOT EXISTS incident_timeline (
                     id INTEGER PRIMARY KEY, incident_id TEXT NOT NULL, ts REAL NOT NULL,
                     actor TEXT NOT NULL, action TEXT NOT NULL, message TEXT NOT NULL);
+                CREATE INDEX IF NOT EXISTS idx_timeline_incident
+                    ON incident_timeline(incident_id, id);
                 CREATE TABLE IF NOT EXISTS router_health (
                     device_id TEXT PRIMARY KEY, failures INTEGER NOT NULL,
                     last_success REAL, last_check REAL NOT NULL);
@@ -246,8 +248,12 @@ class Operations:
             else:
                 with self.svc.db.connection() as con:
                     active = con.execute("SELECT id FROM incidents WHERE event_key=? AND status IN ('open','acknowledged')",(key,)).fetchone()
-                    health = con.execute('SELECT failures FROM router_health WHERE device_id=?',(device_id,)).fetchone() if shared else None
-                if not active or (health and health['failures']):
+                    health = con.execute('SELECT failures,last_check FROM router_health WHERE device_id=?',(device_id,)).fetchone() if shared else None
+                # Блокировать снятие инцидента только свежим провалом проверки:
+                # stale-запись коллектора не должна вечно удерживать инцидент.
+                fresh_failure = bool(health and health['failures']
+                                     and time.time() - (health['last_check'] or 0) < 300)
+                if not active or fresh_failure:
                     outcome['ignored']+=1;continue
                 try:
                     self.change_incident({'id':active['id'],'action':'resolve','message':'Alertmanager: восстановление'},'alertmanager')

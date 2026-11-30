@@ -85,7 +85,11 @@ class ParkWatchdog:
     # ---------- сбор ----------
 
     def _collect(self, host, timeout_sec):
-        body = PS_COLLECT.replace("%EH%", "24")
+        try:
+            hours = max(1, int(self._cfg().get("event_hours", 24)))
+        except (TypeError, ValueError):
+            hours = 24
+        body = PS_COLLECT.replace("%EH%", str(hours))
         if self._is_local(host):
             cmd = ["powershell", "-NoProfile", "-NonInteractive",
                    "-Command", body]
@@ -290,7 +294,7 @@ class ParkWatchdog:
         try:
             self.svc.db.execute(
                 """DELETE FROM disk_history
-                   WHERE timestamp < datetime('now','localtime','-180 days')""")
+                   WHERE datetime(timestamp )< datetime('now','localtime','-180 days')""")
             self.svc.customchecks.run_all()
             self.svc.inventory.recompute_health()
         except Exception as e:
@@ -306,7 +310,7 @@ class ParkWatchdog:
                        WHERE x.host_id = dh.host_id AND x.drive = dh.drive
                        ORDER BY id DESC LIMIT 1) AS free_now
                FROM disk_history dh JOIN hosts h ON h.id = dh.host_id
-               WHERE dh.timestamp > datetime('now','localtime', ? || ' days')
+               WHERE datetime(dh.timestamp )> datetime('now','localtime', ? || ' days')
                GROUP BY dh.host_id, dh.drive""",
             (f"-{max(7, int(window_days))}",), fetch=True) or []
 

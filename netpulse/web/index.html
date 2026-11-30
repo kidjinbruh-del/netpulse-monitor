@@ -25,7 +25,6 @@
     <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/></symbol>
     <symbol id="i-apps" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
     <symbol id="i-lan" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-2.5h12V16"/></symbol>
-    <symbol id="i-mesh" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2.2"/><circle cx="4.5" cy="17.5" r="2.2"/><circle cx="19.5" cy="17.5" r="2.2"/><path d="M12 6.7v4.3M6.7 17.5h10.6M6.7 15.3l4.5-4.3M17.3 15.3l-4.5-4.3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
     <symbol id="i-capture" viewBox="0 0 24 24"><path d="M4 17l4-8 3 5 3-9 3 7 3-3"/><rect x="2.5" y="4" width="19" height="16" rx="2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5l12 7.5-12 7.5v-15z"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
@@ -40,6 +39,7 @@
     <symbol id="i-zap" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8z"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-server" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M11 6.5h6M11 17.5h6"/></symbol>
   </defs>
 </svg>
 
@@ -55,6 +55,7 @@
       <div class="nav-group" role="group" aria-label="Мониторинг">
         <div class="nav-heading" aria-hidden="true">Мониторинг</div>
         <button data-view="dashboard" class="nav-btn active"><svg class="ic"><use href="#i-dash"/></svg>Обзор сети</button>
+        <button data-view="cluster" class="nav-btn"><svg class="ic"><use href="#i-server"/></svg>Серверный кластер</button>
         <button data-view="traffic" class="nav-btn"><svg class="ic"><use href="#i-globe"/></svg>Соединения</button>
         <button data-view="apps" class="nav-btn"><svg class="ic"><use href="#i-apps"/></svg>Приложения<span id="apps-live-dot" class="live-dot hidden"></span></button>
         <button data-view="lan" class="nav-btn"><svg class="ic"><use href="#i-lan"/></svg>Локальная сеть</button>
@@ -63,7 +64,6 @@
       <div class="nav-group" role="group" aria-label="Диагностика">
         <div class="nav-heading" aria-hidden="true">Диагностика</div>
         <button data-view="diag" class="nav-btn"><svg class="ic"><use href="#i-route"/></svg>Диагностика</button>
-        <button data-view="mesh" class="nav-btn"><svg class="ic"><use href="#i-mesh"/></svg>Узлы P2P</button>
         <button data-view="capture" class="nav-btn"><svg class="ic"><use href="#i-capture"/></svg>Захват пакетов</button>
         <button data-view="ai" class="nav-btn"><svg class="ic"><use href="#i-chip"/></svg>Аномалии и прогнозы</button>
         <button data-view="history" class="nav-btn"><svg class="ic"><use href="#i-clock"/></svg>История</button>
@@ -361,6 +361,53 @@
 
     <!-- ============ INFRA ============ -->
     <section class="view" id="view-infra">
+      <section class="card topology-card" aria-labelledby="topology-title">
+        <header class="topology-heading">
+          <div>
+            <h2 id="topology-title">Топология сети</h2>
+            <p id="topology-meta" class="muted" role="status">Загрузка устройств…</p>
+          </div>
+          <div class="topology-actions">
+            <button class="btn ghost" id="topology-refresh" type="button">Обновить</button>
+            <details class="topology-export">
+              <summary class="btn ghost">Экспорт</summary>
+              <div>
+                <button class="btn ghost" type="button" data-topology-export="svg">SVG</button>
+                <button class="btn ghost" type="button" data-topology-export="png">PNG</button>
+                <button class="btn ghost" type="button" data-topology-export="json">JSON</button>
+                <button class="btn ghost" type="button" data-topology-export="print">Печать</button>
+              </div>
+            </details>
+          </div>
+        </header>
+        <div class="topology-filters">
+          <label>Поиск устройства <input class="inp" type="search" id="topology-search" placeholder="Имя, IP, MAC или порт"></label>
+          <label>Состояние <select class="inp" id="topology-status">
+            <option value="">Все состояния</option><option value="online">В сети</option>
+            <option value="warning">Есть проблемы</option><option value="offline">Нет связи</option>
+            <option value="unknown">Не проверено</option>
+          </select></label>
+          <label>Тип <select class="inp" id="topology-type">
+            <option value="">Все устройства</option><option value="master">Узел NetPulse</option>
+            <option value="router">Маршрутизаторы</option><option value="switch">Коммутаторы</option>
+            <option value="server">Серверы</option><option value="pc">Компьютеры</option>
+            <option value="host">Прочие устройства</option>
+          </select></label>
+        </div>
+        <div class="topology-workspace">
+          <div class="topology-inventory">
+            <div class="topology-list" role="region" aria-label="Список устройств" tabindex="0">
+              <table class="topology-table">
+                <thead><tr><th scope="col">Устройство</th><th scope="col">Состояние</th><th scope="col">Связи</th></tr></thead>
+                <tbody id="topology-rows"></tbody>
+              </table>
+            </div>
+            <p id="topology-empty" class="topology-empty" hidden></p>
+          </div>
+          <aside id="topology-detail" class="topology-detail" aria-label="Выбранное устройство"></aside>
+        </div>
+      </section>
+
       <div class="card">
         <div class="card-title">MikroTik · RouterOS 6 / 7
           <button class="btn accent right" id="router-poll" onclick="UI.pollRouters()">Проверить подключение</button>
@@ -380,17 +427,6 @@
         </div></details>
       </div>
 
-      <div class="card">
-        <div class="card-title">Топология сети
-          <span class="right" style="display:inline-flex;gap:6px">
-            <button class="mini-btn" title="Скачать SVG" onclick="UI.exportMap('svg')"><svg class="ic sm"><use href="#i-doc"/></svg>SVG</button>
-            <button class="mini-btn" title="Скачать PNG" onclick="UI.exportMap('png')"><svg class="ic sm"><use href="#i-doc"/></svg>PNG</button>
-            <button class="mini-btn" title="Скачать JSON" onclick="UI.exportMap('json')"><svg class="ic sm"><use href="#i-doc"/></svg>JSON</button>
-            <button class="mini-btn" title="Печать топологии (светлая схема)" onclick="UI.printMap()"><svg class="ic sm"><use href="#i-doc"/></svg>Печать</button>
-          </span>
-        </div>
-        <div id="infra-map" class="result-box" style="min-height:220px;display:flex;justify-content:center"></div>
-      </div>
       <div class="card">
         <div class="card-title">Пользовательские проверки <span class="hint">custom_checks/*.py</span>
           <button class="mini-btn right" onclick="UI.loadCustomChecks()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
@@ -551,76 +587,26 @@
       </div>
     </section>
 
-    <!-- ============ MESH (P2P) ============ -->
-    <section class="view" id="view-mesh">
-      <p class="mesh-engine-status" id="mesh-engine-status" role="status" hidden></p>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title">Статус моста в решётку
-            <button class="mini-btn right" onclick="UI.loadMesh()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
-          <div id="mesh-status" class="result-box muted">проверка связи…</div>
+    <section class="view" id="view-cluster">
+      <section class="card topology-card" aria-labelledby="cluster-title">
+        <header class="topology-heading">
+          <div><h2 id="cluster-title">Состояние кластера</h2><p class="muted" id="cluster-message" role="status">Загрузка состояния…</p></div>
+          <button class="btn ghost" id="cluster-refresh" type="button" onclick="UI.loadCluster()">Обновить</button>
+        </header>
+        <div id="cluster-data" hidden>
+          <dl class="cluster-facts">
+            <div><dt>Кворум журнала</dt><dd id="cluster-quorum">—</dd></div>
+            <div><dt>Лидер записи</dt><dd id="cluster-leader">—</dd></div>
+            <div><dt>Источник телеметрии</dt><dd id="cluster-source">—</dd></div>
+          </dl>
+          <div class="table-scroll"><table class="topology-table cluster-table" aria-label="Голосующие узлы">
+            <thead><tr><th scope="col">Узел</th><th scope="col">Статус</th><th scope="col">Роль</th></tr></thead>
+            <tbody id="cluster-nodes"></tbody>
+          </table></div>
         </div>
-        <div class="card">
-          <div class="card-title">Ноды решётки</div>
-          <div id="mesh-nodes" class="result-box muted">—</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-title">Тёплая карта меша (CPU / RAM)
-          <button class="mini-btn right" onclick="UI.loadMeshHeat()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
-        <div id="mesh-heat" class="result-box muted">загрузка…</div>
-      </div>
-      <div class="card">
-        <div class="card-title">Топология решётки <span class="hint">netinfo.topology — force-layout, клик по узлу</span>
-          <button class="mini-btn right" onclick="UI.loadMeshTopo()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
-        <div id="mesh-topo-wrap">
-          <svg id="mesh-topo-svg" class="topo-svg"></svg>
-          <div id="mesh-topo-detail" class="topo-detail muted">кликните по узлу для деталей</div>
-        </div>
-        <div id="mesh-topo-status" class="muted" style="margin-top:6px">—</div>
-      </div>
-      <div class="grid-2">
-        <div class="card">
-          <div class="card-title">Сервисы на ноде
-            <span class="right" style="display:inline-flex;gap:6px">
-              <select id="mesh-node" class="inp sel" onchange="UI.loadMeshServices()"></select>
-              <button class="mini-btn" onclick="UI.loadMeshServices()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
-            </span></div>
-          <div id="mesh-services" class="result-box muted">—</div>
-        </div>
-        <div class="card" id="mesh-page-card">
-          <div class="card-title" id="mesh-page-title">Рендер сервиса</div>
-          <div id="mesh-page" class="result-box muted">кликните по сервису слева — здесь появится готовая страница; остальное доступно через RPC-консоль ниже</div>
-        </div>
-      </div>
-      <div class="card">
-        <div class="card-title">RPC-консоль <span class="hint">любой сервис/метод любой ноды решётки (RPC-абстракция)</span></div>
-        <div class="row inline">
-          <select id="rpc-node" onchange="$('mesh-node').value=this.value; UI.loadMeshServices()" class="inp sel" style="min-width:150px"></select>
-          <select id="rpc-service" class="inp sel" onchange="UI.rpcFillMethods()" style="min-width:150px"></select>
-          <input id="rpc-method" class="inp grow mono" list="rpc-methods-dl" placeholder="метод (из списка или свой)">
-          <datalist id="rpc-methods-dl"></datalist>
-          <input id="rpc-data" class="inp mono" placeholder='параметры JSON, например {"subject":"Cert"}' style="flex:2;min-width:180px">
-          <button class="btn accent" onclick="UI.rpcCall()"><svg class="ic sm"><use href="#i-zap"/></svg>Вызвать</button>
-        </div>
-        <div id="rpc-result" class="result-box mono muted" style="white-space:pre-wrap;max-height:360px;overflow:auto">—</div>
-      </div>
-      <div class="card">
-        <div class="card-title">Глобальный инвентарь ПО по нодам
-          <button class="mini-btn right" onclick="UI.meshGlobalSoft()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
-        <div id="mesh-global-soft" class="result-box muted">загрузить для сводки</div>
-      </div>
-      <div class="card">
-        <div class="card-title">Аудит безопасности меша
-          <button class="mini-btn right" onclick="UI.meshAudit()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
-        <div id="mesh-audit" class="result-box muted">обновить для проверки</div>
-      </div>
-      <div class="card">
-        <div class="card-title">Все ноды (подробнее)</div>
-        <table class="tbl" id="mesh-nodes-table">
-          <thead><tr><th>Нода</th><th>Адрес</th><th>Статус</th><th>Версия</th><th>Сервисы</th></tr></thead>
-          <tbody></tbody></table>
-      </div>
+        <p class="topology-note cluster-note muted">Кворум защищает записи журнала. При потере кворума журнал временно недоступен.</p>
+        <button class="btn ghost" type="button" onclick="UI.switchView('journal')">Открыть журнал</button>
+      </section>
     </section>
 
     <!-- ============ SETTINGS ============ -->
@@ -737,6 +723,7 @@
 
 <div id="toast-wrap"></div>
 <script src="/operations.js"></script>
+<script src="/topology.js"></script>
 <script src="/app.js"></script>
   <script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script>
 </body>

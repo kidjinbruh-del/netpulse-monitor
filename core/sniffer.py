@@ -93,6 +93,7 @@ class Sniffer:
             except Exception as e:
                 logger.warning(f"psutil недоступен: {e}")
 
+        self.running = False
         logger.error("Нет доступного режима трафика (real/psutil) — сниффер не запущен")
 
     def _try_start_scapy(self):
