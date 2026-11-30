@@ -9,10 +9,13 @@ from pathlib import Path
 import socket
 import ssl
 import subprocess
-import sys
 import time
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
+
+from types import SimpleNamespace
+from netpulse.cluster_journal import JournalGateway
+from netpulse.journal import WorkJournal
 
 
 WORK = Path(os.environ["NP_VM_WORK"])
@@ -79,7 +82,7 @@ def leader(voters):
     reports = []
     for index in voters:
         try:
-            _, view = request(ORIGINS[index], "/nodes?ver=2")
+            _, view = request(ORIGINS[index], "/nodes?ver=2&timeout=300ms")
         except OSError:
             continue
         nodes = view.get("nodes", [])
@@ -130,6 +133,7 @@ def main():
             "NETPULSE_CLUSTER_PRIMARY_TOKEN": "local-ci", "NETPULSE_CLUSTER_STANDBY_TOKEN": "local-ci",
             "NETPULSE_CLUSTER_CLIENT_TOKEN": "ci-read-telemetry-token-not-for-journal",
             "NETPULSE_CLUSTER_JOURNAL_NODES": ",".join(ORIGINS),
+            "NETPULSE_CLUSTER_JOURNAL_VOTERS": "vm1,vm2,vm3",
             "NETPULSE_CLUSTER_JOURNAL_USER": "lab",
             "NETPULSE_CLUSTER_JOURNAL_PASSWORD": PASSWORD,
             "NETPULSE_CLUSTER_JOURNAL_TOKEN": TOKEN,
@@ -153,6 +157,13 @@ def main():
             return {row["text"]: row["id"] for row in response["entries"]} if status == 200 else {}
 
         wait(lambda: append("initial"), "first replicated write")
+        journal = WorkJournal(SimpleNamespace())
+        journal.gateway = JournalGateway([local], TOKEN)
+        app_write = journal.add("netpulse-work-journal", host="lab-machine", request_id="netpulse-workflow-verification")
+        assert app_write["ok"], app_write
+        retained["netpulse-work-journal"] = app_write["id"]
+        assert journal.gateway.list(host="lab-machine")[0]["id"] == app_write["id"]
+        assert journal.month_report(1)["entries"] == 2
         with ThreadPoolExecutor(max_workers=6) as clients:
             ids = list(clients.map(lambda _: append("repeat"), range(6)))
         assert ids[0] is not None and len(set(ids)) == 1, ids

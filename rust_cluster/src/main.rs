@@ -113,17 +113,24 @@ fn source_is_fresh(timestamp: f64) -> bool {
     timestamp.is_finite() && (now - timestamp).abs() <= SOURCE_FRESHNESS_SECS
 }
 
-async fn bounded_json(mut response: reqwest::Response) -> Option<(axum::body::Bytes, Value)> {
+async fn bounded_json(response: reqwest::Response) -> Option<(axum::body::Bytes, Value)> {
+    bounded_json_limit(response, MAX_BODY).await
+}
+
+async fn bounded_json_limit(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Option<(axum::body::Bytes, Value)> {
     if response.status() != StatusCode::OK
         || response
             .content_length()
-            .is_some_and(|len| len > MAX_BODY as u64)
+            .is_some_and(|len| len > limit as u64)
     {
         return None;
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
-        if bytes.len() + chunk.len() > MAX_BODY {
+        if bytes.len() + chunk.len() > limit {
             return None;
         }
         bytes.extend_from_slice(&chunk);

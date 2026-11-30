@@ -101,10 +101,14 @@ class Inventory:
             """SELECT timestamp, kind, severity, source, text FROM events
                WHERE host_id = ? ORDER BY id DESC LIMIT 50""",
             (host_id,), fetch=True) or []
-        works = self.svc.db.execute(
-            """SELECT timestamp, source, user_name, text, minutes FROM journal
-               WHERE host_id = ? ORDER BY id DESC LIMIT 30""",
-            (host_id,), fetch=True) or []
+        journal = getattr(getattr(self.svc, "journal", None), "gateway", None)
+        if journal:
+            works = journal.list(limit=30, host=host[0]["name"])
+        else:
+            works = self.svc.db.execute(
+                """SELECT timestamp, source, user_name, text, minutes FROM journal
+                   WHERE host_id = ? ORDER BY id DESC LIMIT 30""",
+                (host_id,), fetch=True) or []
         d = dict(host[0])
         d["events"] = events
         d["journal"] = works

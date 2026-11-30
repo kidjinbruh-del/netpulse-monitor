@@ -1,4 +1,4 @@
-use super::{bounded_json, private_response, validate_origin};
+use super::{bounded_json, bounded_json_limit, private_response, validate_origin};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -15,6 +15,7 @@ use std::time::Duration;
 use subtle::ConstantTimeEq;
 use tokio::sync::OnceCell;
 
+const MAX_RESULTS: usize = 16 * 1024 * 1024;
 const WRITE: &str = "db/request?transaction&level=strong&associative&timeout=750ms";
 const READ: &str =
     "db/query?level=linearizable&linearizable_timeout=650ms&associative&timeout=750ms";
@@ -30,6 +31,7 @@ const CREATE: &str = "INSERT INTO netpulse_journal(request_id,timestamp,source,h
 struct Journal {
     client: Client,
     nodes: Vec<Url>,
+    voters: BTreeSet<String>,
     user: String,
     password: String,
     token: String,
@@ -51,6 +53,14 @@ pub fn router(client: Client, telemetry_token: &str) -> Result<Router, Box<dyn E
     if nodes.len() != 3 || nodes.iter().collect::<BTreeSet<_>>().len() != 3 {
         return Err("configure exactly three distinct journal voter origins".into());
     }
+    let names = env::var("NETPULSE_CLUSTER_JOURNAL_VOTERS")?;
+    let voters: BTreeSet<_> = names
+        .split(',')
+        .map(|name| name.trim().to_owned())
+        .collect();
+    if voters.len() != 3 || voters.iter().any(|name| name.is_empty()) {
+        return Err("configure exactly three distinct journal voter IDs".into());
+    }
     let token = env::var("NETPULSE_CLUSTER_JOURNAL_TOKEN")?;
     if token == telemetry_token
         || token.len() < 32
@@ -67,6 +77,7 @@ pub fn router(client: Client, telemetry_token: &str) -> Result<Router, Box<dyn E
     let journal = Arc::new(Journal {
         client,
         nodes,
+        voters,
         user,
         password,
         token,
@@ -93,21 +104,29 @@ impl Journal {
     async fn members_match(&self, node: &Url) -> Option<()> {
         let response = self
             .client
-            .get(node.join("nodes?ver=2").ok()?)
+            .get(node.join("nodes?ver=2&timeout=225ms").ok()?)
             .basic_auth(&self.user, Some(&self.password))
             .send()
             .await
             .ok()?;
         let (_, body) = bounded_json(response).await?;
-        let voters = body
-            .get("nodes")?
-            .as_array()?
+        let members = body.get("nodes")?.as_array()?;
+        let voters = members
             .iter()
             .filter(|member| member["voter"] == true)
-            .map(|member| validate_origin(member.get("api_addr")?.as_str()?).ok())
+            .map(|member| member.get("id")?.as_str().map(str::to_owned))
             .collect::<Option<BTreeSet<_>>>()?;
-        let expected = self.nodes.iter().cloned().collect();
-        (voters == expected).then_some(())
+        let published_origins_match = members
+            .iter()
+            .filter(|member| member["voter"] == true && member["reachable"] == true)
+            .all(|member| {
+                member
+                    .get("api_addr")
+                    .and_then(Value::as_str)
+                    .and_then(|address| validate_origin(address).ok())
+                    .is_some_and(|address| self.nodes.contains(&address))
+            });
+        (voters == self.voters && published_origins_match).then_some(())
     }
 
     async fn send(&self, path: &str, statements: Value) -> Result<Vec<Value>, ()> {
@@ -125,7 +144,7 @@ impl Journal {
                     .send()
                     .await
                     .ok()?;
-                let (_, mut parsed) = bounded_json(response).await?;
+                let (_, mut parsed) = bounded_json_limit(response, MAX_RESULTS).await?;
                 let results = parsed.get_mut("results")?.take();
                 let results = results.as_array()?;
                 if results.len() != size
@@ -244,7 +263,7 @@ async fn list(State(store): JournalState, headers: HeaderMap, RawQuery(raw): Raw
 
 fn field<'a>(body: &'a Value, name: &str, default: &'a str, max: usize) -> Option<&'a str> {
     let text = match body.get(name) {
-        Some(value) => value.as_str()?.trim(),
+        Some(value) => value.as_str()?,
         None => default,
     };
     (text.chars().count() <= max).then_some(text)
@@ -252,21 +271,30 @@ fn field<'a>(body: &'a Value, name: &str, default: &'a str, max: usize) -> Optio
 
 fn iso_utc(value: &str) -> bool {
     let bytes = value.as_bytes();
-    bytes.len() == 20
-        && [
+    let fixed: &[(usize, u8)] = match bytes.len() {
+        20 => &[
             (4, b'-'),
             (7, b'-'),
             (10, b'T'),
             (13, b':'),
             (16, b':'),
             (19, b'Z'),
-        ]
-        .iter()
-        .all(|(i, byte)| bytes[*i] == *byte)
-        && bytes
-            .iter()
-            .enumerate()
-            .all(|(i, byte)| [4, 7, 10, 13, 16, 19].contains(&i) || byte.is_ascii_digit())
+        ],
+        27 => &[
+            (4, b'-'),
+            (7, b'-'),
+            (10, b'T'),
+            (13, b':'),
+            (16, b':'),
+            (19, b'.'),
+            (26, b'Z'),
+        ],
+        _ => return false,
+    };
+    fixed.iter().all(|(index, byte)| bytes[*index] == *byte)
+        && bytes.iter().enumerate().all(|(index, byte)| {
+            fixed.iter().any(|(separator, _)| index == *separator) || byte.is_ascii_digit()
+        })
 }
 
 async fn add(State(store): JournalState, headers: HeaderMap, Json(body): Json<Value>) -> Response {
@@ -299,7 +327,7 @@ async fn add(State(store): JournalState, headers: HeaderMap, Json(body): Json<Va
     else {
         return bad_request("invalid minutes");
     };
-    if source.is_empty() || text.is_empty() {
+    if source.trim().is_empty() || text.trim().is_empty() {
         return bad_request("source and text required");
     }
     let imported = match body.get("timestamp") {

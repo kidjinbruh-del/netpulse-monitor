@@ -117,4 +117,15 @@ done
 
 export NP_VM_KERNEL="$kernel" NP_VM_WORK="$work" NP_VM_RESULTS="$results"
 export NP_VM_GATEWAY="$gateway" NP_VM_RULE_TABLE="$rule_table"
-python3 "$root_dir/tools/cluster_vm_verify.py"
+rc=0
+PYTHONPATH="$root_dir" python3 "$root_dir/tools/cluster_vm_verify.py" || rc=$?
+for file in "$results"/*.log "$results"/report.json; do
+    if [[ -f "$file" ]]; then
+        chmod a+r "$file"
+        if [[ "$rc" != 0 && "$file" == *.log ]]; then
+            printf '\n--- %s ---\n' "$(basename "$file")"
+            tail -n 18 "$file"
+        fi
+    fi
+done
+exit "$rc"

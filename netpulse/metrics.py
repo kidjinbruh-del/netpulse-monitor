@@ -1,5 +1,6 @@
 """Prometheus 0.0.4 exposition, bounded labels and explicit units."""
 import time
+from .cluster_journal import JournalUnavailable
 from .mikrotik import number
 
 
@@ -51,9 +52,14 @@ def render_metrics(service, now=None):
     except AttributeError:
         pass
     try:
-        rows = service.db.execute("SELECT COUNT(*) AS n FROM journal WHERE timestamp > datetime('now','localtime','-1 day')", fetch=True)
-        out.add('np_journal_entries_24h','Journal entries in last 24 hours','gauge',rows[0]['n'] if rows else 0)
-    except (AttributeError, IndexError, KeyError):
+        journal = getattr(getattr(service, "journal", None), "gateway", None)
+        if journal:
+            count = journal.report(1)["entries"]
+        else:
+            rows = service.db.execute("SELECT COUNT(*) AS n FROM journal WHERE timestamp > datetime('now','localtime','-1 day')", fetch=True)
+            count = rows[0]['n'] if rows else 0
+        out.add('np_journal_entries_24h','Journal entries in last 24 hours','gauge',count)
+    except (AttributeError, IndexError, KeyError, JournalUnavailable):
         pass
     monitor = getattr(service,'mikrotik',None)
     state = monitor.status() if monitor else {'enabled':False,'devices':[]}

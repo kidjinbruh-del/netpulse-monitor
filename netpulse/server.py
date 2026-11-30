@@ -39,6 +39,7 @@ from .health import report as health_report
 from . import onboarding
 from .mesh import MeshClient, MeshError, MeshHub
 from .rust_mesh import RustMesh
+from .cluster_journal import JournalUnavailable
 import logging
 
 logger = logging.getLogger(__name__)
@@ -1152,16 +1153,19 @@ class Api:
 
     def journal_add(self, q):
         body = self._read_body()
-        return self.svc.journal.add(
+        result = self.svc.journal.add(
             text=body.get("text"),
             source=str(body.get("source") or "manual"),
             host=body.get("host"),
             user_name=body.get("user"),
-            minutes=body.get("minutes") or 0)
+            minutes=body.get("minutes") or 0,
+            request_id=body.get("request_id"))
+        return (result["status"], result) if "status" in result else result
 
     def journal_delete(self, q):
         body = self._read_body()
-        return self.svc.journal.delete(body.get("id"))
+        result = self.svc.journal.delete(body.get("id"))
+        return (result["status"], result) if "status" in result else result
 
     def journal_report(self, q):
         days = q.get("days", ["30"])[0]
@@ -2066,6 +2070,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(result[1], result[0])
                 else:
                     self._send_json(result)
+            except JournalUnavailable as error:
+                self._send_json({"ok": False, "error": str(error)}, error.status)
             except BrokenPipeError:
                 pass
             except (ValueError, TypeError, KeyError, IndexError) as e:
