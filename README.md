@@ -1,5 +1,7 @@
 # NetPulse — центр сетевого мониторинга и автоматизации ИТ-отдела
 
+Локальный стенд P2P: [Rust-движок и настройка узлов](docs/RUST_MESH.md).
+
 ![Version](https://img.shields.io/badge/version-2.7.1-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-informational)
 ![Tests](https://github.com/kidjinbruh-del/netpulse-monitor/actions/workflows/tests.yml/badge.svg)
@@ -344,7 +346,7 @@ _legacy/             архив первой версии
 
 ## 10. Лицензия и контрибьюторы
 
-MIT — см. [LICENSE](LICENSE).
+NetPulse — [MIT](LICENSE). Отдельный процесс `netpulse-mesh` — [AGPL-3.0](rust_engine/LICENSE).
 
 Проект ведётся совместно. Пакет distributed-mesh **P2P_Core**
 (`netpulse/p2p_core/`) разрабатывается совместно с

@@ -39,3 +39,6 @@ router-ca*.pem
 node_modules/
 test-results/
 playwright-report/
+
+.local-toolchain/
+rust_engine/target/

@@ -9,6 +9,8 @@
     <link rel="manifest" href="/manifest.json">
 </head>
 <body>
+<a class="skip-link" href="#main-content">К содержимому</a>
+<button id="menu-shade" class="menu-shade" aria-label="Закрыть меню" hidden></button>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
@@ -46,27 +48,42 @@
   <aside class="sidebar" id="sidebar">
     <div class="logo">
       <svg class="ic logo-ic"><use href="#i-logo"/></svg>
-      <div><div class="logo-name">NETPULSE</div><div class="logo-sub">network operations</div></div>
+      <span class="logo-name">NetPulse</span>
     </div>
 
-    <nav id="nav">
-      <button data-view="dashboard" class="nav-btn active"><svg class="ic"><use href="#i-dash"/></svg>Дашборд</button>
-      <button data-view="operations" class="nav-btn"><svg class="ic"><use href="#i-shield"/></svg>Операционный центр</button>
-      <button data-view="journal" class="nav-btn"><svg class="ic"><use href="#i-clock"/></svg>Журнал</button>
-      <button data-view="apps" class="nav-btn"><svg class="ic"><use href="#i-apps"/></svg>Приложения<span id="apps-live-dot" class="live-dot hidden"></span></button>
-      <button data-view="traffic" class="nav-btn"><svg class="ic"><use href="#i-globe"/></svg>Соединения</button>
-      <button data-view="diag" class="nav-btn"><svg class="ic"><use href="#i-route"/></svg>Диагностика</button>
-      <button data-view="lan" class="nav-btn"><svg class="ic"><use href="#i-lan"/></svg>Локальная сеть</button>
-      <button data-view="park" class="nav-btn"><svg class="ic"><use href="#i-shield"/></svg>Парк ПК</button>
-      <button data-view="infra" class="nav-btn"><svg class="ic"><use href="#i-globe"/></svg>Инфраструктура</button>
-      <button data-view="mesh" class="nav-btn"><svg class="ic"><use href="#i-mesh"/></svg>Меш</button>
-      <button data-view="capture" class="nav-btn"><svg class="ic"><use href="#i-capture"/></svg>Захват пакетов</button>
-      <button data-view="security" class="nav-btn"><svg class="ic"><use href="#i-shield"/></svg>Безопасность<span id="ids-badge" class="badge hidden">0</span></button>
-      <button data-view="ai" class="nav-btn"><svg class="ic"><use href="#i-chip"/></svg>AI-аналитика</button>
-      <button data-view="alerts" class="nav-btn"><svg class="ic"><use href="#i-bell"/></svg>Алерты<span id="alerts-badge" class="badge hidden">0</span></button>
-      <button data-view="history" class="nav-btn"><svg class="ic"><use href="#i-clock"/></svg>История</button>
-      <button data-view="sysadmin" class="nav-btn"><svg class="ic"><use href="#i-gear"/></svg>Сисадмин</button>
-      <button data-view="settings" class="nav-btn"><svg class="ic"><use href="#i-gear"/></svg>Настройки</button>
+    <nav id="nav" aria-label="Разделы NetPulse">
+      <div class="nav-group" role="group" aria-label="Мониторинг">
+        <div class="nav-heading" aria-hidden="true">Мониторинг</div>
+        <button data-view="dashboard" class="nav-btn active"><svg class="ic"><use href="#i-dash"/></svg>Обзор сети</button>
+        <button data-view="traffic" class="nav-btn"><svg class="ic"><use href="#i-globe"/></svg>Соединения</button>
+        <button data-view="apps" class="nav-btn"><svg class="ic"><use href="#i-apps"/></svg>Приложения<span id="apps-live-dot" class="live-dot hidden"></span></button>
+        <button data-view="lan" class="nav-btn"><svg class="ic"><use href="#i-lan"/></svg>Локальная сеть</button>
+        <button data-view="infra" class="nav-btn"><svg class="ic"><use href="#i-globe"/></svg>Инфраструктура</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Диагностика">
+        <div class="nav-heading" aria-hidden="true">Диагностика</div>
+        <button data-view="diag" class="nav-btn"><svg class="ic"><use href="#i-route"/></svg>Диагностика</button>
+        <button data-view="mesh" class="nav-btn"><svg class="ic"><use href="#i-mesh"/></svg>Узлы P2P</button>
+        <button data-view="capture" class="nav-btn"><svg class="ic"><use href="#i-capture"/></svg>Захват пакетов</button>
+        <button data-view="ai" class="nav-btn"><svg class="ic"><use href="#i-chip"/></svg>Аномалии и прогнозы</button>
+        <button data-view="history" class="nav-btn"><svg class="ic"><use href="#i-clock"/></svg>История</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Работа отдела">
+        <div class="nav-heading" aria-hidden="true">Работа отдела</div>
+        <button data-view="operations" class="nav-btn"><svg class="ic"><use href="#i-shield"/></svg>Операционный центр</button>
+        <button data-view="journal" class="nav-btn"><svg class="ic"><use href="#i-clock"/></svg>Журнал</button>
+        <button data-view="park" class="nav-btn"><svg class="ic"><use href="#i-shield"/></svg>Парк ПК</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Защита">
+        <div class="nav-heading" aria-hidden="true">Защита</div>
+        <button data-view="security" class="nav-btn"><svg class="ic"><use href="#i-shield"/></svg>Безопасность<span id="ids-badge" class="badge hidden">0</span></button>
+        <button data-view="alerts" class="nav-btn"><svg class="ic"><use href="#i-bell"/></svg>Уведомления<span id="alerts-badge" class="badge hidden">0</span></button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Администрирование">
+        <div class="nav-heading" aria-hidden="true">Администрирование</div>
+        <button data-view="sysadmin" class="nav-btn"><svg class="ic"><use href="#i-gear"/></svg>Сисадмин</button>
+        <button data-view="settings" class="nav-btn"><svg class="ic"><use href="#i-gear"/></svg>Настройки</button>
+      </div>
     </nav>
 
     <div class="sidebar-footer">
@@ -77,10 +94,10 @@
     </div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="main-content" tabindex="-1">
     <header class="topbar">
-      <button class="burger" aria-label="Открыть меню" onclick="document.getElementById('sidebar').classList.toggle('open')"><span></span><span></span><span></span></button>
-      <h1 id="view-title">Дашборд</h1>
+      <button class="burger" aria-label="Меню разделов" aria-controls="sidebar" aria-expanded="false" onclick="UI.setMenu(!document.getElementById('sidebar').classList.contains('open'))"><span></span><span></span><span></span></button>
+      <h1 id="view-title">Обзор сети</h1>
       <div class="topbar-right">
         <div class="pill sys-pill" id="sys-pill" title="Процессор и память этой машины">
           <span>CPU <b id="pill-cpu">—%</b></span><span>RAM <b id="pill-mem">—%</b></span>
@@ -104,7 +121,7 @@
 
     <!-- ============ DASHBOARD ============ -->
     <section class="view active" id="view-dashboard">
-      <div class="stat-grid four">
+      <div class="stat-grid four" aria-label="Основные показатели сети">
         <div class="card stat"><div class="stat-label"><svg class="ic sm"><use href="#i-down"/></svg>Загрузка</div>
           <div class="stat-value accent-cyan" id="st-down">0<span class="unit"> KB/s</span></div>
           <canvas class="spark" id="spark-down"></canvas></div>
@@ -135,7 +152,7 @@
             <div><span>Пик скорости</span><b id="ss-max">0 KB/s</b></div>
             <div><span>Аптайм</span><b id="ss-uptime">0с</b></div>
           </div>
-          <div class="card-title mt18">Прогноз AI</div>
+          <div class="card-title mt18">Прогноз нагрузки</div>
           <div id="dash-forecast" class="kv muted">собираем данные…</div>
           <div class="card-title mt18">Квота трафика</div>
           <div id="dash-quota" class="quota-box muted">лимиты не заданы</div>
@@ -536,6 +553,7 @@
 
     <!-- ============ MESH (P2P) ============ -->
     <section class="view" id="view-mesh">
+      <p class="mesh-engine-status" id="mesh-engine-status" role="status" hidden></p>
       <div class="grid-2">
         <div class="card">
           <div class="card-title">Статус моста в решётку
@@ -622,9 +640,9 @@
             <label>Дневной лимит, MB (0=нет)</label><input id="set-quota-day" type="number" class="inp">
             <label>Месячный лимит, GB (0=нет)</label><input id="set-quota-month" type="number" class="inp">
           </div>
-          <div class="card-title mt18">AI и данные</div>
+          <div class="card-title mt18">Аномалии и прогнозы</div>
           <div class="form-grid">
-            <label>AI включён</label><label class="switch-row"><input type="checkbox" id="set-ai-enabled"><span class="slider"></span></label>
+            <label for="set-ai-enabled">Детектор аномалий</label><label class="switch-row"><input type="checkbox" id="set-ai-enabled"><span class="slider"></span></label>
             <label>Порог аномалий</label><input id="set-anomaly" type="number" step="0.05" class="inp">
             <label>Очистка БД старше, дней</label><input id="set-cleanup" type="number" class="inp">
           </div>
@@ -719,7 +737,7 @@
 
 <div id="toast-wrap"></div>
 <script src="/operations.js"></script>
-<script src="/app.js?v=p2p-rpc-fix"></script>
+<script src="/app.js"></script>
   <script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));</script>
 </body>
 </html>

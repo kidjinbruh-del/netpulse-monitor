@@ -38,6 +38,7 @@ from .metrics import render_metrics
 from .health import report as health_report
 from . import onboarding
 from .mesh import MeshClient, MeshError, MeshHub
+from .rust_mesh import RustMesh
 import logging
 
 logger = logging.getLogger(__name__)
@@ -452,8 +453,12 @@ class Api:
     def p2p_status(self, q):
         mesh = getattr(self, "mesh", None)
         if mesh is None:
-            return {"ok": False, "error": "P2P-мост не создан"}
-        return {"ok": True, **mesh.status}
+            status = {"ok": False, "error": "P2P-мост не создан"}
+        else:
+            status = {"ok": True, **mesh.status}
+        if engine := getattr(self, "rust_mesh", None):
+            status["rust"] = engine.status()
+        return status
 
     def p2p_nodes(self, q):
         mesh = getattr(self, "mesh", None)
@@ -2374,11 +2379,23 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(payload, status_code)
 
 
+class NetPulseHTTPServer(ThreadingHTTPServer):
+    def server_close(self):
+        api = self.RequestHandlerClass.api
+        try:
+            if engine := getattr(api, "rust_mesh", None):
+                engine.stop()
+            if getattr(api, "mesh", None):
+                api.mesh.stop()
+        finally:
+            super().server_close()
+
+
 def build_server(service: MonitorService, config, backup: BackupManager,
                  host="127.0.0.1", port=8770):
     api = Api(service, config, backup)
+    p2p_cfg = config.get("p2p") or {}
     try:
-        p2p_cfg = config.get("p2p") or {}
         if p2p_cfg.get("targets"):
             mesh = MeshHub(p2p_cfg)
         else:
@@ -2387,20 +2404,28 @@ def build_server(service: MonitorService, config, backup: BackupManager,
         logger.warning(f"[mesh] мост не создан: {e}")
         mesh = None
     api.mesh = mesh
-    if mesh:
-        mesh.start()
     bound_handler = type("BoundHandler", (Handler,), {"api": api})
-    httpd = ThreadingHTTPServer((host, port), bound_handler)
+    httpd = NetPulseHTTPServer((host, port), bound_handler)
     httpd.daemon_threads = True
+    try:
+        if mesh:
+            mesh.start()
+        rust_config = p2p_cfg.get("rust")
+        if isinstance(rust_config, dict) and rust_config.get("enabled") is True:
+            api.rust_mesh = RustMesh(rust_config)
+            api.rust_mesh.start()
+    except Exception:
+        httpd.server_close()
+        raise
     return httpd
 
 
 def setup_logging():
-    """Ротация: logs/netpulse.log, 2 МБ x 5 + консоль."""
+    """Ротация: logs/netpulse.log, 10 МиБ × 5 и консоль."""
     os.makedirs("logs", exist_ok=True)
     handler = logging.handlers.RotatingFileHandler(
         os.path.join("logs", "netpulse.log"),
-        maxBytes=2 * 1024 * 1024, backupCount=5, encoding="utf-8")
+        maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8")
     console = logging.StreamHandler()
     logging.basicConfig(
         level=logging.INFO,
@@ -2486,10 +2511,7 @@ def run(config):
     except KeyboardInterrupt:
         logger.info("\n[netpulse] остановка...")
     finally:
-        try:
-            httpd.shutdown()
-        except Exception:
-            pass
+        httpd.server_close()
         backup_mgr.stop()
         service.stop()
 
