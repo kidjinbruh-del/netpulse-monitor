@@ -483,7 +483,7 @@ class DatabaseManager:
                 deleted_total = 0
                 for table in self.ALLOWED_TABLES:
                     cursor = conn.execute(
-                        f"DELETE FROM {table} WHERE timestamp < datetime('now', ? || ' days')",
+                        f"DELETE FROM {table} WHERE datetime(timestamp )< datetime('now', ? || ' days')",
                         (f"-{days}",)
                     )
                     deleted_total += cursor.rowcount
@@ -937,7 +937,7 @@ class AIOrchestrator:
                         """SELECT speed, bytes_in_delta, bytes_out_delta, ping_ms
                         FROM traffic t
                         LEFT JOIN pings p ON datetime(t.timestamp) = datetime(p.timestamp)
-                        WHERE t.timestamp > datetime('now','-1 hour')
+                        WHERE datetime(t.timestamp )> datetime('now','-1 hour')
                         LIMIT 100""",
                         fetch=True
                     )
@@ -3228,8 +3228,8 @@ class App:
             
             avg_stats = db_manager.execute(
                 """SELECT 
-                    (SELECT AVG(speed) FROM traffic WHERE timestamp > datetime('now','-1 hour')) as avg_speed,
-                    (SELECT AVG(ping_ms) FROM pings WHERE timestamp > datetime('now','-1 hour') AND loss = 0 AND ping_ms IS NOT NULL) as avg_ping
+                    (SELECT AVG(speed) FROM traffic WHERE datetime(timestamp )> datetime('now','-1 hour')) as avg_speed,
+                    (SELECT AVG(ping_ms) FROM pings WHERE datetime(timestamp )> datetime('now','-1 hour') AND loss = 0 AND ping_ms IS NOT NULL) as avg_ping
                 """,
                 fetch=True
             )

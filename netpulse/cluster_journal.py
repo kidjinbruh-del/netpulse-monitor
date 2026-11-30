@@ -93,6 +93,15 @@ class JournalGateway:
         return self.request("/delete", data={"id": entry_id})
 
 
+def _to_utc(timestamp):
+    """Привести ISO-метку к UTC. Исторические наивные метки (_now_iso())
+    трактуем как UTC, чтобы результат не зависел от TZ хоста импорта."""
+    parsed = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def import_journal(gateway, database, source_id):
     if not re.fullmatch(r"[A-Za-z0-9_-]{8,48}", source_id):
         raise ValueError("source-id must be 8–48 letters, digits, hyphens or underscores")
@@ -103,7 +112,7 @@ def import_journal(gateway, database, source_id):
                 COALESCE(j.user_name,''),COALESCE(h.name,'')
                 FROM journal j LEFT JOIN hosts h ON h.id=j.host_id ORDER BY j.id"""):
             entry_id, timestamp, source, text, minutes, user, host = entry
-            stamp = datetime.fromisoformat(timestamp).astimezone(timezone.utc)
+            stamp = _to_utc(timestamp)
             result = gateway.add(request_id=f"import-{source_id}-{entry_id}",
                                  text=text, source=source or "manual", host=host, user_name=user,
                                  minutes=minutes or 0, timestamp=stamp.isoformat(timespec="microseconds").replace("+00:00", "Z"))

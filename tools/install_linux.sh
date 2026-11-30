@@ -21,7 +21,7 @@ if not config.exists():
     with config.open('x', encoding='utf-8') as stream:
         os.chmod(config, 0o600)
         json.dump({'web_host':'127.0.0.1','web_port':8770,
-                   'lan':{'auto_scan_min':0},'p2p':{'enabled':False},
+                   'lan':{'auto_scan_min':0},
                    'backup':{'dir':str(root/'backups'/'data')}}, stream, indent=2)
 applications = Path(os.environ.get('XDG_DATA_HOME', str(Path.home()/'.local'/'share'))) / 'applications'
 applications.mkdir(parents=True, exist_ok=True)

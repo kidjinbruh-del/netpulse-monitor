@@ -43,25 +43,25 @@ class Inventory:
         if not name:
             return None
         db = self.svc.db
-        row = db.execute("SELECT id FROM hosts WHERE name = ?", (name,), fetch=True)
-        if row:
-            hid = row[0]["id"]
-            db.execute(
-                """UPDATE hosts SET last_seen = ?, updated_at = ?,
-                        ip = CASE WHEN ? <> '' THEN ? ELSE ip END,
-                        os = CASE WHEN ? <> '' THEN ? ELSE os END
-                   WHERE id = ?""",
-                (_now_iso(), _now_iso(), ip, ip, os_info, os_info, hid))
-            return hid
+        now = _now_iso()
         try:
             with db.connection() as conn:
                 cur = conn.execute(
                     """INSERT INTO hosts (name, ip, os, first_seen, last_seen,
                                           updated_at)
-                       VALUES (?,?,?,?,?,?)""",
-                    (name, ip, os_info, _now_iso(), _now_iso(), _now_iso()))
+                       VALUES (?,?,?,?,?,?)
+                       ON CONFLICT(name) DO UPDATE SET
+                           last_seen = excluded.last_seen,
+                           updated_at = excluded.updated_at,
+                           ip = CASE WHEN excluded.ip <> '' THEN excluded.ip
+                                     ELSE hosts.ip END,
+                           os = CASE WHEN excluded.os <> '' THEN excluded.os
+                                     ELSE hosts.os END
+                       RETURNING id""",
+                    (name, ip, os_info, now, now, now))
+                row = cur.fetchone()   # RETURNING: дочитать до commit
                 conn.commit()
-                return cur.lastrowid
+                return row[0] if row else None
         except Exception as e:
             logger.warning("upsert_host %s: %s", name, e)
             return None
@@ -121,22 +121,32 @@ class Inventory:
         """Событие с дедупликацией по ключу в окне часов."""
         severity = severity if severity in SEVERITY_WEIGHT else "MEDIUM"
         db = self.svc.db
-        if dedup_key:
-            win = max(1, int(dedup_hours))
-            dup = db.execute(
-                """SELECT id FROM events
-                   WHERE dedup_key = ?
-                     AND timestamp > datetime('now','localtime', ? || ' hours')
-                   LIMIT 1""",
-                (dedup_key, f"-{win}"), fetch=True)
-            if dup:
-                return {"ok": True, "dedup": True}
-        db.execute(
-            """INSERT INTO events (timestamp, host_id, kind, severity, source,
-                                   text, dedup_key)
-               VALUES (?,?,?,?,?,?,?)""",
-            (_now_iso(), host_id, str(kind)[:32], severity, str(source)[:16],
-             (text or "")[:1000], dedup_key))
+        now = _now_iso()
+        try:
+            with db.connection() as conn:
+                # BEGIN IMMEDIATE сериализует проверку и вставку: параллельные
+                # вызовы с одним ключом не создадут дубли.
+                conn.execute("BEGIN IMMEDIATE")
+                if dedup_key:
+                    win = max(1, int(dedup_hours))
+                    dup = conn.execute(
+                        """SELECT id FROM events
+                           WHERE dedup_key = ?
+                             AND datetime(timestamp) > datetime('now','localtime', ? || ' hours')
+                           LIMIT 1""",
+                        (dedup_key, f"-{win}")).fetchone()
+                    if dup:
+                        conn.commit()
+                        return {"ok": True, "dedup": True}
+                conn.execute(
+                    """INSERT INTO events (timestamp, host_id, kind, severity,
+                                           source, text, dedup_key)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (now, host_id, str(kind)[:32], severity, str(source)[:16],
+                     (text or "")[:1000], dedup_key))
+                conn.commit()
+        except Exception as e:
+            logger.warning("note_event %s: %s", dedup_key, e)
 
         label = ""
         host_name = None
@@ -184,7 +194,7 @@ class Inventory:
                           julianday('now','localtime') - julianday(timestamp) AS age
                    FROM events
                    WHERE host_id = ?
-                     AND timestamp > datetime('now','localtime','-90 days')""",
+                     AND datetime(timestamp )> datetime('now','localtime','-90 days')""",
                 (r["id"],), fetch=True) or []
             penalty = 0.0
             for e in events:

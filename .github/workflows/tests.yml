@@ -17,17 +17,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: python -m pip install -r requirements-dev.txt psutil scikit-learn pandas numpy fastapi uvicorn websockets msgpack pydantic PyYAML watchdog colorama
+      - run: python -m pip install -r requirements-dev.txt psutil scikit-learn pandas numpy PyYAML
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test --locked --manifest-path rust_engine/Cargo.toml
-      - run: cargo build --release --locked --manifest-path rust_engine/Cargo.toml
+        with:
+          components: clippy, rustfmt
+      - run: cargo clippy --locked --manifest-path rust_cluster/Cargo.toml
       - run: cargo test --locked --manifest-path rust_cluster/Cargo.toml
       - run: cargo build --release --locked --manifest-path rust_cluster/Cargo.toml
       - run: python -m pytest -q
         env:
-          NP_RUST_MESH_BINARY: ${{ github.workspace }}/rust_engine/target/release/netpulse-mesh${{ runner.os == 'Windows' && '.exe' || '' }}
           NP_RUST_CLUSTER_BINARY: ${{ github.workspace }}/rust_cluster/target/release/netpulse-cluster${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node --check netpulse/web/app.js
+      - run: node --check netpulse/web/topology.js
       - run: node --check netpulse/web/sw.js
       - run: node --check netpulse/web/operations.js
       - run: node tests/frontend.cjs
@@ -119,7 +120,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: python -m pip install -r requirements-dev.txt psutil scikit-learn pandas numpy fastapi uvicorn websockets msgpack pydantic PyYAML watchdog colorama
+      - run: python -m pip install -r requirements-dev.txt psutil scikit-learn pandas numpy PyYAML
       - run: npm install --no-save --package-lock=false @playwright/test@1.64.1
       - run: npx playwright install --with-deps chromium
       - name: Start isolated fixture

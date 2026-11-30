@@ -29,7 +29,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='netpulse-linux-lab-') as directory:
         directory = Path(directory)
         cfg = {'web_host':'127.0.0.1','web_port':8871,'web_auth_enabled':True,
-               'web_token':'linux-lab-only','p2p':{'enabled':False},
+               'web_token':'linux-lab-only',
                'ai':{'enabled':False},'lan':{'auto_scan_min':0}}
         (directory/'config.json').write_text(json.dumps(cfg))
         environment = {**os.environ, 'PYTHONPATH':str(ROOT), 'PYTHONUNBUFFERED':'1', 'NETPULSE_NO_BROWSER':'1'}

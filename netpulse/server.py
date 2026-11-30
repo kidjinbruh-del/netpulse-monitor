@@ -20,7 +20,6 @@ import os
 import sys
 from pathlib import Path
 import sqlite3
-from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime
@@ -35,10 +34,9 @@ from core.utils import decode_process_output
 from . import __version__
 from .services import MonitorService
 from .metrics import render_metrics
+from .l2map import mac_iso
 from .health import report as health_report
 from . import onboarding
-from .mesh import MeshClient, MeshError, MeshHub
-from .rust_mesh import RustMesh
 from .cluster_journal import JournalUnavailable
 import logging
 
@@ -168,7 +166,7 @@ def platform_report_text(svc, days=30):
             """SELECT timestamp, severity, COALESCE(h.name,''), text
                FROM events e LEFT JOIN hosts h ON h.id = e.host_id
                WHERE severity IN ('CRITICAL','HIGH')
-                 AND timestamp > datetime('now','localtime', ? || ' days')
+                 AND datetime(timestamp )> datetime('now','localtime', ? || ' days')
                ORDER BY e.id DESC LIMIT 15""", (f"-{days}",), fetch=True) or []
         if evs:
             lines += ["", f"Критичные события за {days} дн:"]
@@ -386,20 +384,21 @@ class BackupManager:
         except Exception as e:
             logger.info(f"[backup] {e}")
 
+    def _backup_dir(self):
+        destination = Path(self.cfg.get("backup", {}).get("dir", "C:\\Backups"))
+        return destination if destination.is_absolute() else self.data_dir / destination
+
     def run_backup_now(self, rar=None):
         """Consistent data bundle. The legacy rar argument is ignored."""
         from .recovery import create, RecoveryError
         try:
-            destination = Path(self.cfg.get("backup", {}).get("dir", "C:\\Backups"))
-            if not destination.is_absolute():
-                destination = self.data_dir / destination
-            return create(self.data_dir, destination)
+            return create(self.data_dir, self._backup_dir())
         except (OSError, RecoveryError, sqlite3.Error):
             logger.exception("Data backup failed")
             return {"ok": False, "error": "Не удалось создать снимок: проверьте каталог данных, свободное место и права"}
 
     def rotate(self, keep=7):
-        dest_dir = Path(self.cfg.get("backup", {}).get("dir", "C:\\Backups"))
+        dest_dir = self._backup_dir()
         try:
             keep = max(1, min(100, int(keep)))
             archives = sorted((p for p in dest_dir.iterdir()
@@ -422,8 +421,6 @@ class Api:
         self.cfg = config
         self.backup = backup
         self.tracer = Tracer()
-        self.p2p_metrics_hist = {}   # node_id -> deque([(ts, cpu, mem_pct)])
-        self.p2p_metrics_lock = threading.Lock()
 
     @property
     def _cached_body(self):
@@ -449,150 +446,14 @@ class Api:
     def _cached_role(self, value):
         self._request_state.role = value
 
-    # ----- P2P mesh (мост в решётку) -----
-
-    def p2p_status(self, q):
-        mesh = getattr(self, "mesh", None)
-        if mesh is None:
-            status = {"ok": False, "error": "P2P-мост не создан"}
-        else:
-            status = {"ok": True, **mesh.status}
-        if engine := getattr(self, "rust_mesh", None):
-            status["rust"] = engine.status()
-        return status
-
-    def p2p_nodes(self, q):
-        mesh = getattr(self, "mesh", None)
-        if mesh is None:
-            return (503, {"ok": False, "error": "P2P-мост не создан"})
-        if not mesh.connected:
-            return (503, {"ok": False, "error": "нет связи с решёткой",
-                          "detail": mesh.last_error})
+    def cluster_status(self, q):
+        gateway = getattr(getattr(self.svc, "journal", None), "gateway", None)
+        if gateway is None:
+            return {"ok": True, "configured": False}
         try:
-            nt = mesh.call("netinfo", "neighbors", {}, dst=mesh.target)
-        except MeshError as e:
-            return (502, {"ok": False, "error": str(e)})
-        connected = (nt or {}).get("connected") or []
-        known = (nt or {}).get("known") or []
-        services = []
-        try:
-            services = mesh.call("netinfo", "services", {}, dst=mesh.target) or []
-        except MeshError:
-            pass
-        st = {
-            "node_id": (nt or {}).get("own") or mesh.target,
-            "connected": connected,
-            "known": known,
-            "all_services": services,
-            "connected_count": len(connected),
-            "known_count": len(known),
-            "bridge": mesh.status,
-        }
-        return {"ok": True, **st}
-
-    def p2p_services(self, q):
-        mesh = getattr(self, "mesh", None)
-        if mesh is None:
-            return (503, {"ok": False, "error": "P2P-мост не создан"})
-        if not mesh.connected:
-            return (503, {"ok": False, "error": "нет связи с решёткой",
-                          "detail": mesh.last_error})
-        node = (q.get("node") or [mesh.target])[0]
-        try:
-            services = mesh.call("netinfo", "services", {}, dst=node) or []
-            node_id = node
-        except MeshError as e:
-            return (502, {"ok": False, "error": str(e)})
-        ui = []
-        by_svc = {}
-        import concurrent.futures as _cf
-        with _cf.ThreadPoolExecutor(max_workers=8) as pool:
-            def find(item):
-                svc, i = item
-                try:
-                    hosts = mesh.call("netinfo", "find_service",
-                                      {"service": svc}, dst=node) or []
-                    return svc, [h.get("node_id") for h in hosts if h]
-                except MeshError:
-                    return svc, []
-            for svc, hosts in pool.map(find, [(s, i) for i, s in enumerate(services)]):
-                by_svc[svc] = hosts
-        return {"ok": True, "node": node_id, "services": services,
-                "ui_services": ui, "hosts": by_svc}
-
-    def p2p_metrics(self, q):
-        """Тёплая карта меша: CPU/RAM всех нод + история для таймлайна."""
-        mesh = getattr(self, "mesh", None)
-        if mesh is None:
-            return (503, {"ok": False, "error": "P2P-мост не создан"})
-        node_ids = []
-        try:
-            nt = mesh.call("netinfo", "neighbors", {}, dst=mesh.target) or {}
-            own = nt.get("own") or mesh.target
-            node_ids = [own] + [n.get("node_id") for n in (nt.get("connected") or [])
-                                if n.get("node_id") and n.get("node_id") != own]
-        except MeshError:
-            own = mesh.target
-            node_ids = [own]
-        rows = {}
-        errors = {}
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            def probe(nid):
-                if nid == own:
-                    vm = psutil.virtual_memory()
-                    return (nid, {
-                        "node_id": nid, "host": "localhost",
-                        "port": self.cfg.get("web_port") or self.cfg.get("port") or 0,
-                        "cpu": psutil.cpu_percent(interval=0.2),
-                        "cpu_count": psutil.cpu_count(),
-                        "mem_pct": round(vm.percent, 1),
-                        "mem_used_gb": round(vm.used / 1073741824, 2),
-                        "mem_total_gb": round(vm.total / 1073741824, 2),
-                        "uptime_sec": int(time.time() - psutil.boot_time()),
-                        "ts": int(time.time()),
-                    })
-                try:
-                    return (nid, mesh.call("netinfo", "metrics", {}, dst=nid, timeout=6))
-                except MeshError as e:
-                    return (nid, {"error": str(e)})
-            for nid, row in pool.map(probe, node_ids):
-                if nid in (None, ""):
-                    continue
-                if row.get("error"):
-                    errors[nid] = row["error"]
-                    continue
-                rows[nid] = row
-        now = int(time.time())
-        with self.p2p_metrics_lock:
-            for nid, r in rows.items():
-                hist = self.p2p_metrics_hist.setdefault(nid, deque(maxlen=300))
-                hist.append((now, r.get("cpu", 0), r.get("mem_pct", 0)))
-        history = {
-            nid: [{"t": t, "cpu": c, "mem": m} for t, c, m in deq]
-            for nid, deq in self.p2p_metrics_hist.items()
-        }
-        return {"ok": True, "now": now, "nodes": rows, "errors": errors,
-                "history": history}
-
-    def p2p_call(self, q):
-        body = getattr(self, "_cached_body", None) or {}
-        mesh = getattr(self, "mesh", None)
-        if mesh is None:
-            return (503, {"ok": False, "error": "P2P-мост не создан"})
-        if not mesh.connected:
-            return (503, {"ok": False, "error": "нет связи с решёткой"})
-        service = str(body.get("service") or "").strip()
-        method = str(body.get("method") or "").strip()
-        if not service or not method:
-            return (400, {"ok": False, "error": "нужны service и method"})
-        data = body.get("data")
-        dst = body.get("node") or body.get("dst") or mesh.target
-        try:
-            result = mesh.call(service, method,
-                               data if data is not None else {}, dst=dst)
-            return {"ok": True, "result": result}
-        except MeshError as e:
-            return (502, {"ok": False, "error": str(e)})
+            return gateway.request("/status")
+        except JournalUnavailable:
+            return (503, {"ok": False, "configured": True, "error": "Нет ответа от шлюза кластера"})
 
     # ----- состояние -----
 
@@ -723,7 +584,7 @@ class Api:
         target = (q.get("target", [""])[0] or "").strip()
         if not SAFE_TARGET.match(target):
             return (400, {"error": "некорректный адрес"})
-        count = min(int(q.get("count", ["5"])[0]), 10)
+        count = max(1, min(int(q.get("count", ["5"])[0]), 10))
         from core.utils import parse_ping_output
         import subprocess as sp
         results = []
@@ -968,15 +829,23 @@ class Api:
             deadline = time.time() + 300
             while time.time() < deadline:
                 j = JOBS.get(job_id, {})
-                if j.get("status") != "running":
-                    res = j.get("result") or {}
-                    total = sum(len(v) for v in res.values()) if isinstance(res, dict) else 0
-                    self.svc.push_alert(
-                        "SECURITY_SCAN",
-                        f"Скан завершён: угроз {total} ({'быстрый' if quick else 'полный'})",
-                        "scanner")
+                status = j.get("status")
+                if status != "running":
+                    if status == "done":
+                        res = j.get("result") or {}
+                        total = sum(len(v) for v in res.values()) if isinstance(res, dict) else 0
+                        self.svc.push_alert(
+                            "SECURITY_SCAN",
+                            f"Скан завершён: угроз {total} ({'быстрый' if quick else 'полный'})",
+                            "scanner")
+                    else:
+                        self.svc.push_alert(
+                            "SECURITY_SCAN_ERROR",
+                            f"Скан не завершён: {j.get('error') or status}", "scanner")
                     return
                 time.sleep(1)
+            self.svc.push_alert("SECURITY_SCAN_ERROR",
+                                "Скан не завершился за 300 с", "scanner")
 
         WORKERS.submit(finalize)
         return {"job": job_id}
@@ -1004,7 +873,7 @@ class Api:
     # ----- алерты -----
 
     def alerts(self, q):
-        limit = min(int(q.get("limit", ["80"])[0]), 300)
+        limit = max(1, min(int(q.get("limit", ["80"])[0]), 300))
         rows = self.svc.db.execute(
             """SELECT id, timestamp, alert_type, message, source, acknowledged
                FROM alerts ORDER BY id DESC LIMIT ?""",
@@ -1114,14 +983,14 @@ class Api:
         try:
             agg = self.svc.db.execute(
                 """SELECT COUNT(*) AS samples, AVG(speed) AS avg_kbps, MAX(speed) AS max_kbps
-                   FROM traffic WHERE timestamp > datetime('now','localtime','-24 hours')""",
+                   FROM traffic WHERE datetime(timestamp )> datetime('now','localtime','-24 hours')""",
                 fetch=True) or [{}]
         except Exception:
             agg = [{}]
         try:
             ping = self.svc.db.execute(
                 """SELECT AVG(ping_ms) AS avg_ping, AVG(loss)*100 AS loss
-                   FROM pings WHERE timestamp > datetime('now','localtime','-24 hours')""",
+                   FROM pings WHERE datetime(timestamp )> datetime('now','localtime','-24 hours')""",
                 fetch=True) or [{}]
         except Exception:
             ping = [{}]
@@ -1146,7 +1015,7 @@ class Api:
     # ----- платформа отдела: журнал / парк / кнопки -----
 
     def journal_list(self, q):
-        limit = min(int(q.get("limit", ["150"])[0] or 150), 500)
+        limit = max(1, min(int(q.get("limit", ["150"])[0] or 150), 500))
         source = q.get("source", [None])[0]
         text = q.get("q", [None])[0]
         return {"entries": self.svc.journal.list_entries(limit, source, text)}
@@ -1246,7 +1115,7 @@ class Api:
         return self.svc.planner.mark_done(name, actor=actor)
 
     def events_feed(self, q):
-        limit = min(int(q.get("limit", ["80"])[0] or 80), 300)
+        limit = max(1, min(int(q.get("limit", ["80"])[0] or 80), 300))
         hid = q.get("host_id", [None])[0]
         if hid:
             try:
@@ -1433,79 +1302,80 @@ class Api:
             self_name = socket.gethostname()
         except Exception:
             self_name = "self"
-        aliases_by_ip = {}
-        hostnames_by_ip = {}
-        try:
-            for r in (self.svc.db.execute(
-                "SELECT ip, alias, hostname FROM lan_devices",
-                fetch=True) or []):
-                if not r.get("ip"):
-                    continue
-                ip = r["ip"]
-                alias = r.get("alias")
-                hn = r.get("hostname")
-                if alias and str(alias).strip() and ip not in aliases_by_ip:
-                    aliases_by_ip[ip] = alias
-                if hn and str(hn).strip() and str(hn).strip() != "-" and ip not in hostnames_by_ip:
-                    hostnames_by_ip[ip] = hn
-        except Exception:
-            pass
+        lan_rows = self.svc.db.execute(
+            "SELECT ip, mac, alias, hostname, vendor, last_seen FROM lan_devices ORDER BY last_seen DESC",
+            fetch=True,
+        ) or []
+        lan_by_ip = {}
+        ip_by_mac = {}
+        for row in lan_rows:
+            if not row.get("ip"):
+                continue
+            if row["ip"] in lan_by_ip:
+                continue
+            lan_by_ip[row["ip"]] = row
+            if mac := mac_iso(row.get("mac") or ""):
+                ip_by_mac.setdefault(mac, row["ip"])
+
         self_ip = ""
         try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.settimeout(0.5)
-            s.connect((gw or "8.8.8.8", 80))
-            self_ip = s.getsockname()[0]
-            s.close()
-        except Exception:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                route.connect((gw or "8.8.8.8", 80))
+                self_ip = route.getsockname()[0]
+        except OSError:
             pass
-        nodes, seen_ip = [], set()
-        nodes.append({"name": self_name, "ip": self_ip,
-                      "alias": aliases_by_ip.get(self_ip, ""),
-                      "hostname": hostnames_by_ip.get(self_ip, ""),
-                      "kind": "master", "online": True, "karma": 100,
-                      "sys_name": self_name, "sys_descr": "",
-                      "uptime_h": None, "snmp": False, "vendor": "",
-                      "os": "", "layer": "pc"})
-        if self_ip:
-            seen_ip.add(self_ip)
-        if gw:
-            gw_row = next((x for x in devices if x.get("ip") == gw), {})
-            nodes.append({"name": "шлюз", "ip": gw,
-                          "alias": aliases_by_ip.get(gw, ""),
-                          "hostname": hostnames_by_ip.get(gw, ""),
-                          "kind": "router", "online": True, "karma": 100,
-                          "sys_name": gw_row.get("sys_name") or "",
-                          "sys_descr": gw_row.get("sys_descr") or "",
-                          "uptime_h": gw_row.get("uptime_h"),
-                          "snmp": bool(gw_row.get("snmp_at")),
-                          "vendor": gw_row.get("vendor") or "",
-                          "os": gw_row.get("os") or "",
-                          "layer": "wan"})
-            seen_ip.add(gw)
-        for h in devices:
-            ip = h.get("ip") or ""
-            if not ip or ip in seen_ip:
-                continue
-            kind = h.get("dtype") or ("router" if ip == gw else "host")
-            online = bool(h.get("online"))
+
+        nodes = []
+        by_ip = {}
+
+        def add(ip, name, kind, host=None, local=False):
+            host = host or {}
+            lan = lan_by_ip.get(ip, {})
+            online = True if local or host.get("online") else (
+                False if host.get("last_seen") else None
+            )
             node = {
-                "name": h["name"], "ip": ip,
-                "alias": aliases_by_ip.get(ip, ""),
-                "hostname": hostnames_by_ip.get(ip, ""),
-                "kind": kind, "online": online,
-                "karma": h.get("health_score", 100),
-                "sys_name": h.get("sys_name") or "",
-                "sys_descr": h.get("sys_descr") or "",
-                "uptime_h": h.get("uptime_h"),
-                "snmp": bool(h.get("snmp_at")),
-                "vendor": h.get("vendor") or "",
-                "os": h.get("os") or "",
+                "id": ip or "netpulse-local", "name": name, "ip": ip, "kind": kind,
+                "alias": lan.get("alias") or "", "hostname": lan.get("hostname") or "",
+                "mac": lan.get("mac") or "", "online": online, "karma": host.get("health_score"),
+                "sys_name": host.get("sys_name") or "", "sys_descr": host.get("sys_descr") or "",
+                "uptime_h": host.get("uptime_h"), "snmp": bool(host.get("snmp_at")),
+                "vendor": host.get("vendor") or lan.get("vendor") or "", "os": host.get("os") or "",
+                "last_seen": lan.get("last_seen") or host.get("last_seen"),
+                "layer": self._map_layer(kind, online, ip, gw),
             }
-            node["layer"] = self._map_layer(kind, online, ip, gw)
             nodes.append(node)
-            seen_ip.add(ip)
-        return {"nodes": nodes, "self_ip": self_ip, "gateway": gw}
+            if ip:
+                by_ip[ip] = node
+            return node["id"]
+
+        observer = add(self_ip, self_name, "master", local=True)
+        links = []
+        if gw and gw not in by_ip:
+            add(gw, "Шлюз", "router", next((h for h in devices if h.get("ip") == gw), None))
+            links.append({"source": observer, "target": gw, "kind": "default_route"})
+        for host in devices:
+            ip = host.get("ip")
+            if ip and ip not in by_ip:
+                add(ip, host["name"], host.get("dtype") or "host", host)
+        for ip in lan_by_ip:
+            if ip not in by_ip:
+                add(ip, ip, "host")
+
+        ports = self.svc.db.execute(
+            "SELECT mac, switch_ip, if_name, timestamp FROM l2_ports ORDER BY timestamp DESC",
+            fetch=True,
+        ) or []
+        for row in ports:
+            target = ip_by_mac.get(mac_iso(row.get("mac") or ""))
+            switch = row.get("switch_ip")
+            if not target or not switch or switch == target:
+                continue
+            if switch not in by_ip:
+                add(switch, switch, "switch")
+            links.append({"source": switch, "target": target, "kind": "bridge_fdb",
+                          "port": row.get("if_name"), "observed_at": row.get("timestamp")})
+        return {"nodes": nodes, "links": links, "self_ip": self_ip, "gateway": gw}
 
     def _map_layer(self, kind, online, ip, gw):
         """Логический слой топологии для визуальной группировки."""
@@ -1702,11 +1572,9 @@ class Api:
 
     def meta(self, q):
         try:
-            cfg = json.loads(json.dumps(self.cfg))
-            if cfg.get("web_token"):
-                cfg["web_token"] = "***"
-            if isinstance(cfg.get("telegram"), dict) and cfg["telegram"].get("token"):
-                cfg["telegram"]["token"] = "***"
+            cfg = redact_audit(json.loads(json.dumps(self.cfg)))
+            if (cfg.get("webhook") or {}).get("url"):
+                cfg["webhook"]["url"] = "***"
         except Exception:
             cfg = {}
         tables = [r["name"] for r in (self.svc.db.execute(
@@ -1773,9 +1641,7 @@ ROUTES_GET = {
     "mikrotik": "mikrotik_status",
     "cvestatus": "cve_status", "proxmox": "proxmox_status",
     "reportpdf": "report_pdf",
-    "p2pstatus": "p2p_status", "p2pnodes": "p2p_nodes",
-    "p2pservices": "p2p_services",
-    "p2pmetrics": "p2p_metrics",
+    "clusterstatus": "cluster_status",
 }
 ROUTES_POST = {
     'devicemeta': 'device_metadata', 'incidentchange': 'incident_change', 'incidentcreate': 'incident_create',
@@ -1800,7 +1666,6 @@ ROUTES_POST = {
     "l2scan": "l2_scan", "cvescan": "cve_scan",
     "mikrotikpoll": "mikrotik_poll",
     "proxmoxpoll": "proxmox_poll", "mtrfan": "mtr_fan",
-    "p2pcall": "p2p_call",
 }
 
 
@@ -1974,7 +1839,8 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, rel):
         rel = unquote(rel).lstrip("/")
         full = os.path.normpath(os.path.join(WEB_DIR, rel))
-        if not full.startswith(os.path.normpath(WEB_DIR)):
+        root = os.path.normpath(WEB_DIR)
+        if full != root and not full.startswith(root + os.sep):
             self._send_json({"error": "forbidden"}, 403)
             return
         if not os.path.isfile(full):
@@ -1988,6 +1854,11 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
         qs = parse_qs(parsed.query)
+        # ThreadingHTTPServer переиспользует потоки keep-alive: состояние
+        # предыдущего запроса не должно просочиться в текущий.
+        self.api._cached_body = None
+        self.api._cached_actor = None
+        self.api._cached_role = None
 
         ip = self.client_address[0]
         if _allowlist_denied(ip, getattr(self.api, "cfg", None)):
@@ -2024,16 +1895,9 @@ class Handler(BaseHTTPRequestHandler):
                         pass
                     self._send_json({"error": "unauthorized"}, 401)
                     return
-                handler_name = ROUTES_GET.get(name)
-                if handler_name:
-                    try:
-                        result = getattr(self.api, handler_name)(qs)
-                        self._send_json(result, 200)
-                    except Exception as e:
-                        self._send_json({"error": str(e)}, 500)
-                    return
-                self._send_json({"error": "unauthorized"}, 401)
-                return
+                # Публичные эндпоинты обрабатываются общей dispatch ниже —
+                # она умеет tuple-ответы и единообразно обрабатывает ошибки.
+                pass
             self.api._cached_actor = getattr(self, "_user", None) or "admin"
             self.api._cached_role = getattr(self, "_user_role", None) or "admin"
 
@@ -2175,7 +2039,12 @@ class Handler(BaseHTTPRequestHandler):
         self._static(path)
 
     def _prometheus(self):
-        body = render_metrics(self.api.svc).encode('utf-8')
+        try:
+            body = render_metrics(self.api.svc).encode('utf-8')
+        except Exception as e:
+            logger.exception("metrics render failed: %s", e)
+            self._send_json({'error': 'Внутренняя ошибка; проверьте журнал сервера'}, 500)
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
@@ -2192,6 +2061,9 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/")
         qs = parse_qs(parsed.query)
+        self.api._cached_body = None
+        self.api._cached_actor = None
+        self.api._cached_role = None
         if not path.startswith("/api/"):
             self._send_json({"error": "unknown endpoint"}, 404)
             return
@@ -2362,7 +2234,8 @@ class Handler(BaseHTTPRequestHandler):
             # невалидный ввод от клиента — внятный 400, а не 500
             status_code, payload = 400, {"error": f"неверный запрос: {e}"}
         except Exception as e:
-            status_code, payload = 500, {"error": str(e)}
+            logger.exception("POST /api/%s failed: %s", name, e)
+            status_code, payload = 500, {'error': 'Внутренняя ошибка; проверьте журнал сервера'}
         # аудит всех мутаций (append-only) — ДО отправки ответа
         try:
             self.api.svc.db.execute(
@@ -2385,44 +2258,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(payload, status_code)
 
 
-class NetPulseHTTPServer(ThreadingHTTPServer):
-    def server_close(self):
-        api = self.RequestHandlerClass.api
-        try:
-            if engine := getattr(api, "rust_mesh", None):
-                engine.stop()
-            if getattr(api, "mesh", None):
-                api.mesh.stop()
-        finally:
-            super().server_close()
-
-
 def build_server(service: MonitorService, config, backup: BackupManager,
                  host="127.0.0.1", port=8770):
     api = Api(service, config, backup)
-    p2p_cfg = config.get("p2p") or {}
-    try:
-        if p2p_cfg.get("targets"):
-            mesh = MeshHub(p2p_cfg)
-        else:
-            mesh = MeshClient(p2p_cfg)
-    except Exception as e:
-        logger.warning(f"[mesh] мост не создан: {e}")
-        mesh = None
-    api.mesh = mesh
     bound_handler = type("BoundHandler", (Handler,), {"api": api})
-    httpd = NetPulseHTTPServer((host, port), bound_handler)
+    httpd = ThreadingHTTPServer((host, port), bound_handler)
     httpd.daemon_threads = True
-    try:
-        if mesh:
-            mesh.start()
-        rust_config = p2p_cfg.get("rust")
-        if isinstance(rust_config, dict) and rust_config.get("enabled") is True:
-            api.rust_mesh = RustMesh(rust_config)
-            api.rust_mesh.start()
-    except Exception:
-        httpd.server_close()
-        raise
     return httpd
 
 
@@ -2498,7 +2339,7 @@ def run(config):
             pass
         url = " | ".join(f"{scheme}://{ip}:{port}" for ip in ips) or \
               f"{scheme}://{host}:{port}"
-        logger.info("[netpulse] доступ из локальной сети (нужен токен):", url)
+        logger.info("[netpulse] доступ из локальной сети (нужен токен): %s", url)
         logger.info("[netpulse] правило firewall (если попросит админ):")
         logger.info(f'  netsh advfirewall firewall add rule name="NetPulse" '
               f'dir=in action=allow protocol=TCP localport={port}')

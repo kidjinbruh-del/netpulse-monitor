@@ -1,4 +1,4 @@
-use super::{bounded_json, bounded_json_limit, private_response, validate_origin};
+use super::{bounded_json, bounded_json_limit, private_response, validate_origin, Cluster};
 use axum::body::Body;
 use axum::extract::{DefaultBodyLimit, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -36,11 +36,12 @@ struct Journal {
     password: String,
     token: String,
     schema: OnceCell<()>,
+    telemetry: Cluster,
 }
 
 type JournalState = State<Arc<Journal>>;
 
-pub fn router(client: Client, telemetry_token: &str) -> Result<Router, Box<dyn Error>> {
+pub fn router(client: Client, telemetry: Cluster) -> Result<Router, Box<dyn Error>> {
     let Some(origins) = env::var_os("NETPULSE_CLUSTER_JOURNAL_NODES") else {
         return Ok(Router::new());
     };
@@ -62,7 +63,7 @@ pub fn router(client: Client, telemetry_token: &str) -> Result<Router, Box<dyn E
         return Err("configure exactly three distinct journal voter IDs".into());
     }
     let token = env::var("NETPULSE_CLUSTER_JOURNAL_TOKEN")?;
-    if token == telemetry_token
+    if token == telemetry.token.as_ref()
         || token.len() < 32
         || token.len() > 256
         || !token.bytes().all(|value| value.is_ascii_graphic())
@@ -82,10 +83,12 @@ pub fn router(client: Client, telemetry_token: &str) -> Result<Router, Box<dyn E
         password,
         token,
         schema: OnceCell::new(),
+        telemetry,
     });
     Ok(Router::new()
         .route("/api/journal", get(list).post(add))
         .route("/api/journal/report", get(report))
+        .route("/api/journal/status", get(status))
         .route("/api/journal/delete", post(remove))
         .layer(DefaultBodyLimit::max(32 * 1024))
         .with_state(journal))
@@ -101,7 +104,7 @@ impl Journal {
             && values.next().is_none()
     }
 
-    async fn members_match(&self, node: &Url) -> Option<()> {
+    async fn members(&self, node: &Url) -> Option<Vec<Value>> {
         let response = self
             .client
             .get(node.join("nodes?ver=2&timeout=225ms").ok()?)
@@ -126,7 +129,7 @@ impl Journal {
                     .and_then(|address| validate_origin(address).ok())
                     .is_some_and(|address| self.nodes.contains(&address))
             });
-        (voters == self.voters && published_origins_match).then_some(())
+        (voters == self.voters && published_origins_match).then(|| members.clone())
     }
 
     async fn send(&self, path: &str, statements: Value) -> Result<Vec<Value>, ()> {
@@ -134,7 +137,7 @@ impl Journal {
         let size = statements.as_array().ok_or(())?.len();
         for node in &self.nodes {
             let result = tokio::time::timeout(Duration::from_millis(1_350), async {
-                self.members_match(node).await?;
+                self.members(node).await?;
                 let response = self
                     .client
                     .post(node.join(path).ok()?)
@@ -216,6 +219,56 @@ fn param<'a>(params: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 fn rows(result: &Value) -> Value {
     result.get("rows").cloned().unwrap_or_else(|| json!([]))
+}
+
+async fn status(State(store): JournalState, headers: HeaderMap) -> Response {
+    if !store.authorized(&headers) {
+        return unauthorized();
+    }
+    let (first, second, third, quorum) = tokio::join!(
+        store.members(&store.nodes[0]),
+        store.members(&store.nodes[1]),
+        store.members(&store.nodes[2]),
+        store.send(READ, json!(["SELECT 1"])),
+    );
+    let reports: Vec<_> = [first, second, third].into_iter().flatten().collect();
+    let voted_leaders: Vec<_> = reports
+        .iter()
+        .filter_map(|report| {
+            let mut leaders = report
+                .iter()
+                .filter(|node| node["voter"] == true && node["leader"] == true);
+            let lead = leaders.next()?.get("id")?.as_str()?;
+            leaders.next().is_none().then_some(lead)
+        })
+        .collect();
+    let leader = voted_leaders.first().copied().filter(|candidate| {
+        quorum.is_ok()
+            && voted_leaders.len() >= 2
+            && voted_leaders.iter().all(|vote| vote == candidate)
+    });
+    let nodes: Vec<_> = store
+        .voters
+        .iter()
+        .map(|id| {
+            let reachable = reports.iter().any(|report| {
+                report
+                    .iter()
+                    .any(|node| node["id"].as_str() == Some(id) && node["reachable"] == true)
+            });
+            json!({"id":id, "reachable": reachable})
+        })
+        .collect();
+    let quorum_ok = quorum.is_ok();
+    // Без кворума статус не должен выглядеть «успешным»: UI показывает
+    // ok=false и честно сообщает, что журнал недоступен.
+    response(
+        StatusCode::OK,
+        json!({
+            "ok":quorum_ok,"configured":true,"nodes":nodes,"quorum":quorum_ok,"leader":leader,
+            "telemetry":store.telemetry.selected().map(|(role, _)| role),
+        }),
+    )
 }
 
 async fn list(State(store): JournalState, headers: HeaderMap, RawQuery(raw): RawQuery) -> Response {

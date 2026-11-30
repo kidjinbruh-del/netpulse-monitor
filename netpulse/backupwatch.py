@@ -84,13 +84,13 @@ class BackupWatch:
                     """UPDATE backup_status
                        SET path=?, interval_h=?, last_ok=COALESCE(?,last_ok), ok=?
                        WHERE resource=?""",
-                    (path, interval_h, last_ok_iso, 1 if ok else 0, name))
+                    (path, interval_h, last_ok_iso if ok else None, 1 if ok else 0, name))
             else:
                 self.svc.db.execute(
                     """INSERT INTO backup_status
                        (resource, path, interval_h, last_ok, ok)
                        VALUES (?,?,?,?,?)""",
-                    (name, path, interval_h, last_ok_iso, 1 if ok else 0))
+                    (name, path, interval_h, last_ok_iso if ok else None, 1 if ok else 0))
 
             if not ok:
                 msg = (f"Бэкап «{name}» протух: свежих файлов нет "
@@ -98,7 +98,7 @@ class BackupWatch:
                        else f"Бэкап «{name}»: каталог пуст/недоступен ({path})")
                 try:
                     self.svc.push_alert("BACKUP_STALE", msg, "backupwatch",
-                                        rate=3600 * 6)
+                                        rate=3600 * 6, key=name)
                 except Exception:
                     pass
                 if inv:
@@ -129,7 +129,7 @@ class BackupWatch:
         else:
             recent = self.svc.db.execute(
                 """SELECT id FROM journal
-                   WHERE timestamp > datetime('now','localtime','-31 days')
+                   WHERE datetime(timestamp )> datetime('now','localtime','-31 days')
                      AND (text LIKE '%реставрац%' OR text LIKE '%восстановлен%'
                           OR text LIKE '%drill%' OR text LIKE '%учени%')
                    LIMIT 1""", fetch=True)

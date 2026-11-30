@@ -347,7 +347,7 @@ class DatabaseManager:
                 deleted_total = 0
                 for table in self.ALLOWED_TABLES:
                     cursor = conn.execute(
-                        f"DELETE FROM {table} WHERE timestamp < datetime('now', 'localtime', ? || ' days')",
+                        f"DELETE FROM {table} WHERE datetime(timestamp )< datetime('now', 'localtime', ? || ' days')",
                         (f"-{days}",)
                     )
                     deleted_total += cursor.rowcount

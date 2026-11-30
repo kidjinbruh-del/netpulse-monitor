@@ -55,13 +55,16 @@ def read_snapshot(origins, token, ca_file=None):
                 if len(body) <= MAX_BODY and response.status == 200:
                     snapshot = json.loads(body)
                     stamp = snapshot.get("ts") if isinstance(snapshot, dict) else None
-                    if type(stamp) in (int, float) and -10 <= time.time() - stamp <= 10:
+                    # Небольшая отрицательная дельта допустима как погрешность часов,
+                    # но метка «из будущего» на 10 с не должна считаться свежей.
+                    if type(stamp) in (int, float) and -2 <= time.time() - stamp <= 10:
                         return snapshot
         except HTTPError as error:
             status = error.code
             error.close()
-            if status in (401, 403, 429):
+            if status in (401, 403):
                 raise ClusterUnavailable(f"Gateway rejected the request (HTTP {status})") from None
+            # 429 и 5xx — временная проблема конкретного шлюза: пробуем следующий.
         except (OSError, ValueError, http.client.HTTPException):
             continue
     raise ClusterUnavailable("No gateway returned a fresh snapshot")

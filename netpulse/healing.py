@@ -86,12 +86,13 @@ class Healing:
         for idx, r in enumerate(cfg.get("rules") or []):
             if not isinstance(r, dict):
                 continue
-            key = (idx, "")
+            runs = [ts for (rule_idx, _host), ts in self._last_run.items()
+                    if rule_idx == idx]
             out.append({
                 "on_event": r.get("on_event"),
                 "runbook": r.get("runbook"),
                 "confirm": bool(r.get("confirm")),
-                "last_run": (datetime.fromtimestamp(self._last_run[key])
-                             .isoformat() if key in self._last_run else None),
+                "last_run": (datetime.fromtimestamp(max(runs)).isoformat()
+                             if runs else None),
             })
         return {"enabled": bool(cfg.get("enabled")), "rules": out}

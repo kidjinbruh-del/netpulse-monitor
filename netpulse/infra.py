@@ -171,7 +171,7 @@ def parse_snmp_response(data: bytes):
             out["_error"] = f"SNMP errstatus {errv}"
         return out or None
     except Exception as e:
-        logger.debug("SNMP parse %s: %s", ip, e)
+        logger.debug("SNMP parse error: %s", e)
         return None
 
 
@@ -415,7 +415,7 @@ class Infra:
     def device_list(self):
         return self.svc.db.execute(
             """SELECT h.id, h.name, h.ip, h.dtype, h.online, h.health_score,
-                      h.sys_name, h.sys_descr, h.uptime_h, h.snmp_at, h.os,
+                      h.sys_name, h.sys_descr, h.uptime_h, h.snmp_at, h.os, h.last_seen,
                       (SELECT vendor FROM lan_devices
                        WHERE ip = h.ip AND vendor != '' LIMIT 1) AS vendor
                FROM hosts h

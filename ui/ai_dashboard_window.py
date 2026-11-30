@@ -166,7 +166,10 @@ class AIDashboard:
             return
 
         try:
-            if self.ai.synapse_agent:
+            if not self.ai.synapse_agent:
+                self.synapse_status.configure(text="🔌 Synapse: Отключен (не включён в конфиге)",
+                                              text_color="#808080")
+            else:
                 synapse_stats = self.ai.synapse_agent.get_stats()
                 if synapse_stats.get('connected'):
                     self.synapse_status.configure(
@@ -287,10 +290,12 @@ class AIDashboard:
 
         try:
             data = self.db_manager.execute(
-                """SELECT speed, bytes_in_delta AS bytes_in, ping_ms
-                FROM traffic
-                 WHERE timestamp > datetime('now', 'localtime', '-7 days')
-                ORDER BY timestamp DESC
+                """SELECT t.speed, t.bytes_in_delta AS bytes_in,
+                          COALESCE(p.ping_ms, 0) AS ping_ms
+                FROM traffic t
+                LEFT JOIN pings p ON p.timestamp = t.timestamp
+                 WHERE datetime(t.timestamp) > datetime('now','localtime','-7 days')
+                ORDER BY t.timestamp DESC
                 LIMIT 2000""",
                 fetch=True
             )

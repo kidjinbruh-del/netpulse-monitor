@@ -7,6 +7,7 @@ import time
 import subprocess
 import sys
 import re
+import socket
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import logging
 
@@ -34,11 +35,22 @@ class Tracer:
         hops = []
         total_ms = 0
         answered = 0
+
+        # Парсер сравнивает IP-адреса; для домена нужен IP цели, иначе
+        # трассировка никогда не определит последний хоп.
+        target_ip = target
+        try:
+            if not re.fullmatch(r'[0-9.]+|[0-9a-fA-F:]+', target):
+                target_ip = socket.gethostbyname(target)
+        except (OSError, ValueError):
+            pass
         
         for ttl in range(1, max_hops + 1):
-            if not self._running or self._stop_event.is_set():
+            # trace() вызывается и напрямую (API /api/trace), где _running
+            # никогда не выставляется; прерывание — только через stop().
+            if self._stop_event.is_set():
                 break
-                
+
             process = None
             try:
                 if sys.platform == "win32":
@@ -60,14 +72,14 @@ class Tracer:
                     stdout, stderr = process.communicate(timeout=timeout + 1)
                     output = decode_process_output(stdout + stderr)
                     
-                    ip, ms = parse_trace_output(output, target=target)
+                    ip, ms = parse_trace_output(output, target=target_ip)
                     if ms > 0:
                         total_ms += ms
                         answered += 1
                     
                     hops.append({"hop": ttl, "ip": ip, "ms": ms})
                     
-                    if ip == target:
+                    if ip == target_ip:
                         break
                         
                 except subprocess.TimeoutExpired:

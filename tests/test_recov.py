@@ -1,5 +1,5 @@
 """
-Тесты восстановления NetPulse: решётка (mesh-auth), security, конфиг.
+Тесты восстановления NetPulse: security и конфиг.
 Запуск: python -m tests.test_recov   (достаточно из C:\\сеть пупок)
 """
 
@@ -16,49 +16,6 @@ import urllib.error
 import hmac
 
 from netpulse.config import load_config
-
-DONE_MESH_AUTH = False
-
-
-# ---------- mesh-auth ----------
-
-def test_mesh_auth_sign_again():
-    """Подпись HELLO детерминирована и одна и та же для одной сессии."""
-    from netpulse.p2p_core.networking.mesh_auth import sign_hello
-    s1 = sign_hello("node0", "sess", "sekret")
-    s2 = sign_hello("node0", "sess", "sekret")
-    s3 = sign_hello("node0", "sess2", "sekret")
-    assert s1 == s2, "подпись должна быть детерминированной"
-    assert s1 != s3, "разная сессия => разная подпись"
-    assert sign_hello("node0", "s", None) is None, "без секрета — None"
-
-
-def test_mesh_auth_verify_matrix():
-    from netpulse.p2p_core.networking.mesh_auth import verify_sig, sign_hello
-    s = "sekret"
-    sig = sign_hello("node0", "sess-1", s)
-    assert verify_sig("node0", "sess-1", s, sig) is True
-    assert verify_sig("nodeX", "sess-1", s, sig) is False   # чужой узел
-    assert verify_sig("node0", "sess-2", s, sig) is False   # другая сессия
-    assert verify_sig("node0", "sess-1", s, None) is False  # подпись отсутствует
-    assert verify_sig("node0", "sess-1", "wrong", sig) is False
-    # backward compat: секрет None на приёмнике => открытый mesh
-    assert verify_sig("node0", "sess-1", None, "garbage") is True
-
-
-def test_mesh_auth_cross_compat_with_hub():
-    """Подпись hub (netpulse/mesh.py) валидна для P2P_Core verify."""
-    from netpulse.p2p_core.networking.mesh_auth import verify_sig
-    from netpulse import mesh as meshmod
-
-    SHARED = "mesh-shared-secret-2026"
-    sig = meshmod._sign_hello("NetPulseHub", "sess-hub", SHARED)
-    assert sig, "hub должен давать непустую подпись при заданном секрете"
-    assert verify_sig("NetPulseHub", "sess-hub", SHARED, sig) is True
-    assert verify_sig("NetPulseHub", "sess-hub", "wrong", sig) is False
-    # без секрета hub не подписывает (""), но при секрете None приёмник должен принять (backward)
-    assert meshmod._sign_hello("hub", "s", None) == ""
-
 
 # ---------- security: allowlist ----------
 
@@ -79,10 +36,8 @@ def test_ip_allowlist_matrix():
 
 
 def test_config_default_has_security_keys():
-    """Конфиг содержит новые ключи (p2p.secret, ip_allowlist)."""
+    """Конфиг содержит настройки allowlist."""
     cfg = load_config()
-    assert "p2p" in cfg and "secret" in cfg["p2p"]
-    assert isinstance(cfg["p2p"]["secret"], str), "p2p.secret должен быть строкой"
     assert "ip_allowlist" in cfg
     assert cfg["ip_allowlist"]["enabled"] is False
     assert "web_auth_enabled" in cfg
@@ -189,32 +144,10 @@ def test_allowlist_http_block():
         reset_auth_state()
 
 
-def test_p2p_nodes_functions_loaded():
-    """Маршруты меш-API существуют в build_server (нет 404)."""
-    import threading
-    from netpulse.server import reset_auth_state, build_server, BackupManager
-    tmp = tempfile.mkdtemp()
-    os.chdir(tmp)
-    cfg = load_config()
-    class FakeService:
-        def get_snapshot(self): return {}
-        def get_history(self, *a, **k): return []
-    httpd = build_server(FakeService(), cfg, BackupManager(cfg), port=0)
-    port = httpd.server_address[1]
-    th = threading.Thread(target=httpd.serve_forever,
-                          kwargs={"poll_interval": 0.2}, daemon=True)
-    th.start()
-    try:
-        for ep in ("/api/p2pstatus", "/api/p2pnodes", "/api/p2pservices"):
-            code, body = _json_get(port, ep, token="x")
-            # 200 в public-режиме, 401 если auth включен, 503 если mesh не создан
-            assert code in (200, 401, 503), f"{ep}: {code}"
-        # p2pcall — POST-only
-        code, body = _json_post(port, "/api/p2pcall", {"service": "x"}, token="x")
-        assert code in (200, 401, 503), f"/api/p2pcall: {code}"
-    finally:
-        httpd.shutdown()
-        reset_auth_state()
+def test_removed_p2p_and_cluster_status():
+    from netpulse.server import ROUTES_GET, ROUTES_POST
+    assert ROUTES_GET["clusterstatus"] == "cluster_status"
+    assert all(not path.startswith("p2p") for path in (*ROUTES_GET, *ROUTES_POST))
 
 
 ALL = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

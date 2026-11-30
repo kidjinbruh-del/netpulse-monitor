@@ -109,7 +109,7 @@ def test_maintenance_metrics_dont_scrape_router(svc,monkeypatch):
 
 @contextmanager
 def ops_server(tmp_path):
-    with server({'web_auth_enabled':True,'web_token':'admin-test','p2p':{'enabled':False},'web_users':[{'name':'Observer','token':'viewer-test','role':'viewer'},{'name':'Operator','token':'operator-test','role':'operator'},{'name':'Bad','token':'bad-role','role':'unexpected'}]}) as (httpd,base):
+    with server({'web_auth_enabled':True,'web_token':'admin-test','web_users':[{'name':'Observer','token':'viewer-test','role':'viewer'},{'name':'Operator','token':'operator-test','role':'operator'},{'name':'Bad','token':'bad-role','role':'unexpected'}]}) as (httpd,base):
         service=httpd.svc
         db=DatabaseManager(str(tmp_path/'http.db'));service.db=db
         service.operations=Operations(service);service.notifications=Notifications(service);service.mikrotik=MikroTikMonitor(service)

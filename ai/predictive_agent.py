@@ -58,10 +58,14 @@ class PredictiveAgent:
                 else:
                     trend = 0
                 
+                # Горизонт масштабирует тренд; за базу принимаем horizon=10,
+                # чтобы сохранить прежнее поведение вызовов по умолчанию.
+                horizon = min(max(int(horizon), 1), 1000)
+                step_factor = 0.5 * (horizon / 10.0)
                 prediction = {
                     "metric": metric,
                     "current": values[-1] if values else 0,
-                    "predicted": avg * (1 + trend * 0.5),
+                    "predicted": avg * (1 + trend * step_factor),
                     "trend": trend,
                     "confidence": 1.0 - (1.0 / (1 + len(values) / 10)),
                     "horizon": horizon,

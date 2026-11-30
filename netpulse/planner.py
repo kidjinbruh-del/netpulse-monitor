@@ -104,7 +104,7 @@ class Planner:
                         "PLANNER_DUE",
                         f"Плановая работа просрочена: {t['name']} "
                         f"(каждые {t['every_days']} дн)",
-                        "planner", rate=86400)
+                        "planner", rate=86400, key=t['name'])
                 except Exception:
                     pass
 

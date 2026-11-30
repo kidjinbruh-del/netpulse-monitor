@@ -98,10 +98,6 @@ DEFAULTS = {
         "from": "netpulse@localhost",
         "to": ""
     },
-    "healing": {
-        "enabled": False,
-        "rules": []
-    },
     "telegram": {
         "enabled": False,
         "token": "",
@@ -112,16 +108,6 @@ DEFAULTS = {
         "time": "03:00",
         "keep": 7,
         "dir": "C:\\Backups"
-    },
-    "p2p": {
-        "enabled": True,
-        "host": "127.0.0.1",
-        "port": 9000,
-        "node_id": "NetPulseHub",
-        "target_node": "Node0",
-        "reconnect_sec": 5,
-        "call_timeout": 15,
-        "secret": ""
     },
     "ip_allowlist": {
         "enabled": False,
@@ -292,9 +278,35 @@ def load_env_files(path=CONFIG_FILE):
     return loaded
 
 
+def _env_key_map(node=None, prefix=""):
+    """NETPULSE_WEB_PORT -> 'web_port', NETPULSE_EMAIL_SMTP_HOST -> 'email.smtp.host'."""
+    node = DEFAULTS if node is None else node
+    out = {}
+    for key, value in node.items():
+        path = f"{prefix}.{key}" if prefix else key
+        env_key = "NETPULSE_" + path.upper().replace(".", "_").replace("-", "_")
+        if isinstance(value, dict):
+            out.update(_env_key_map(value, path))
+        # При коллизии (например web.port и web_port) предпочитаем короткий путь.
+        if env_key not in out or len(path) < len(out[env_key]):
+            out[env_key] = path
+    return out
+
+
+def _env_value(raw):
+    try:
+        value = json.loads(raw)
+        if value is None and raw.strip().lower() != "null":
+            return raw
+        return value
+    except Exception:
+        return raw
+
+
 def _env_overrides(path=CONFIG_FILE):
     """Сбор NETPULSE_* из окружения и .env-файла рядом с конфигом.
-    Формат ключей: NETPULSE_WEB_PORT, NETPULSE_EMAIL_SMTP_HOST, ..."""
+    Имена соответствуют путям в DEFAULTS: NETPULSE_WEB_PORT,
+    NETPULSE_EMAIL_SMTP_HOST и т.п."""
     raw = {}
     env_file = os.path.join(os.path.dirname(path) or ".", ".env")
     if os.path.exists(env_file):
@@ -311,21 +323,18 @@ def _env_overrides(path=CONFIG_FILE):
     for k, v in dict(os.environ).items():
         raw.setdefault(k, v)
     out = {}
+    key_map = _env_key_map()
     for k, v in raw.items():
-        if not k.startswith("NETPULSE_"):
+        env_key = k.upper() if k.startswith("NETPULSE_") else ""
+        path = key_map.get(env_key)
+        if not path:
+            # NETPULSE_NO_BROWSER, NETPULSE_CLUSTER_* и т.п. — не ключи конфига.
             continue
-        keys = k[len("NETPULSE_"):].lower().split("_")
-        node, prev = out, []
-        for key in keys[:-1]:
-            node = node.setdefault(key, {})
-            prev.append(key)
-        if isinstance(node.get(keys[-1]), dict):
-            continue
-        try:
-            v = json.loads(v) or v
-        except Exception:
-            pass
-        node[keys[-1]] = v
+        parts = path.split(".")
+        node = out
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = _env_value(v)
     return out
 
 
@@ -341,6 +350,10 @@ def load_config(path=CONFIG_FILE):
         print(f"[config] ошибка загрузки: {e}")
 
     _deep_merge(cfg, _env_overrides(path))   # env/.env поверх config.json
+
+    # Устаревший раздел P2P больше не используется; не переносим его в новый
+    # config.json при сохранении (там мог остаться plaintext-секрет).
+    cfg.pop("p2p", None)
 
     cfg = decrypt_config(cfg)   # dpapi: -> plaintext (в памяти только)
     cfg = _validate(cfg)

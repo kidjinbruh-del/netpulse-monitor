@@ -146,13 +146,14 @@ class Pinger:
                         except:
                             self.jitter = 0.0
                     
-                    self._pending_saves.append({
-                        'timestamp': datetime.now().isoformat(),
-                        'ping_ms': ping_ms if not is_loss else None,
-                        'loss': 1 if is_loss else 0,
-                        'jitter': self.jitter,
-                        'target': self.target
-                    })
+                    with self._io_lock:
+                        self._pending_saves.append({
+                            'timestamp': datetime.now().isoformat(),
+                            'ping_ms': ping_ms if not is_loss else None,
+                            'loss': 1 if is_loss else 0,
+                            'jitter': self.jitter,
+                            'target': self.target
+                        })
                     
                     self._check_alerts(ping_ms, is_loss)
                     
@@ -164,13 +165,14 @@ class Pinger:
                     self.lost_packets += 1
                     self.history.append((time.time(), None, True))
                     
-                    self._pending_saves.append({
-                        'timestamp': datetime.now().isoformat(),
-                        'ping_ms': None,
-                        'loss': 1,
-                        'jitter': self.jitter,
-                        'target': self.target
-                    })
+                    with self._io_lock:
+                        self._pending_saves.append({
+                            'timestamp': datetime.now().isoformat(),
+                            'ping_ms': None,
+                            'loss': 1,
+                            'jitter': self.jitter,
+                            'target': self.target
+                        })
                     
             finally:
                 with self._process_lock:

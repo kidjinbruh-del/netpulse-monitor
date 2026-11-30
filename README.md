@@ -1,8 +1,7 @@
 # NetPulse — центр сетевого мониторинга и автоматизации ИТ-отдела
 
-Серверный кластер: [пилот горячего резерва для телеметрии](docs/CLUSTER.md).
+Серверный кластер: [горячий резерв телеметрии и реплицируемый журнал](docs/CLUSTER.md).
 
-Локальный стенд P2P: [Rust-движок и настройка узлов](docs/RUST_MESH.md).
 
 ![Version](https://img.shields.io/badge/version-2.7.1-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-informational)
@@ -202,12 +201,14 @@ python main.py
 | Вкладка | Содержимое |
 |---|---|
 | **Дашборд** | Живые показатели, график трафика, сессия, прогноз AI, виджет «Парк и журнал» |
+| **Серверный кластер** | Кворум, лидер, доступность голосующих узлов, активный источник телеметрии (`docs/CLUSTER.md`) |
+| **Операционный центр** | Площадки, устройства, инциденты, мастер MikroTik, история доставки уведомлений |
 | **Журнал** | Быстрая фиксация работ, плановые задачи, отчёт + экспорт TXT/CSV |
 | **Приложения** | Сетевая активность по процессам, новые соединения |
 | **Соединения** | Все соединения и интерфейсы с привязкой к процессам |
 | **Диагностика** | Ping-проба, traceroute, живой MTR, DNS, speedtest |
 | **Локальная сеть** | Автоскан подсети, MAC/вендор, редактируемые алиасы устройств |
-| **Инфраструктура** | Роутеры/коммутаторы/серверы: SNMP-информация, типы, веб-интерфейсы устройств, топология SVG |
+| **Инфраструктура** | Роутеры/коммутаторы/серверы: SNMP-информация, типы, веб-интерфейсы устройств, интерактивная топология с экспортом SVG/PNG/JSON |
 | **Сисадмин** | SLA-доступность, прогноз ОЗУ, L2-порты, гео-карта атак, Proxmox, MTR-история, CVE, лента audit |
 | **Парк ПК** | Карточки машин, карма, события, прогноз дисков, RDP/WoL/Ping, runbooks |
 | **Захват пакетов** | Raw-socket перехват (требует прав администратора) |
@@ -236,6 +237,8 @@ python main.py
 | `/api/journal?limit=` · `/api/journalreport?days=` | Журнал и отчёт |
 | `/api/planner` · `/api/softsearch?q=` · `/api/diskforecast` | Планы, софт, прогноз дисков |
 | `/api/infra` | Инфраструктура (SNMP-данные, типы, шлюз) |
+| `/api/map` | Узлы и связи топологии (для интерактивной карты) |
+| `/api/clusterstatus` | Состояние кластера: кворум, лидер, узлы, источник телеметрии |
 | `/api/l2map` · `/api/ptrs` | L2-карта (MAC→порт, LLDP) и PTR-резолв |
 | `/api/sla?days=30` | SLA-доступность узлов |
 | `/api/geomap?limit=` | Гео-агрегация источников атак |
@@ -291,7 +294,7 @@ python main.py
 
 ```bash
 .venv/bin/python -m pytest -q
-# 180 passed, 1 skipped
+# 146 passed, 2 skipped (2 кластерных теста требуют собранного бинарника)
 ```
 
 CI (`.github/workflows/tests.yml`) прогоняет pytest на Windows и Ubuntu,
@@ -328,17 +331,15 @@ netpulse/            веб-версия (основная)
   backupwatch.py       контроль бэкапов
   softwareinv.py       приём отчётов о ПО (GPO-скрипт)
   wol.py               Wake-on-LAN
-  mesh.py              мост к P2P-решётке
-  p2p_core/            mesh-сеть узлов (совместно с olegs32/P2P_Core)
   config.py            конфигурация (слияние, DPAPI, NETPULSE_* env)
-  web/                 дашборд (index.html, app.js, operations.js, style.css, sw.js)
+  web/                 дашборд (index.html, app.js, operations.js, topology.js, style.css, sw.js)
   gpo/                 PowerShell-скрипт инвентаря
   runbooks/            JSON-сценарии кнопок
 core/                общее ядро: БД (WAL), пингер, сниффер, traceroute, security
 ai/                  агенты аномалий и прогнозов
 ui/                  desktop-интерфейс (legacy)
 tools/               install_linux.sh, launch_netpulse.py, linux_lab.sh
-tests/               pytest: 180 тестов
+tests/               pytest: 146 тестов
 deploy/              Zabbix-шаблон, Prometheus/Grafana/Alertmanager
 docs/                Linux, recovery, operations, MikroTik, скриншоты
 _legacy/             архив первой версии
@@ -348,12 +349,9 @@ _legacy/             архив первой версии
 
 ## 10. Лицензия и контрибьюторы
 
-NetPulse — [MIT](LICENSE). Отдельный процесс `netpulse-mesh` — [AGPL-3.0](rust_engine/LICENSE).
+NetPulse — [MIT](LICENSE). Отдельный [серверный кластер](rust_cluster/) — [AGPL-3.0](rust_cluster/LICENSE).
 
-Проект ведётся совместно. Пакет distributed-mesh **P2P_Core**
-(`netpulse/p2p_core/`) разрабатывается совместно с
-[olegs32/P2P_Core](https://github.com/olegs32/P2P_Core) — см.
-[CONTRIBUTORS.md](CONTRIBUTORS.md).
+История вкладов — в [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 ## Модернизация 2.3.4
 

@@ -44,10 +44,21 @@ async function timedFetch(url, options = {}) {
   } finally { clearTimeout(timer); }
 }
 
+async function apiError(r, path) {
+  let detail = '';
+  try {
+    const data = await r.json();
+    detail = (data && (data.error || data.message)) || '';
+  } catch (_) { /* body is not JSON */ }
+  const error = new Error(`${path}: HTTP ${r.status}${detail ? ' — ' + detail : ''}`);
+  error.detail = detail;
+  error.status = r.status;
+  return error;
+}
 async function apiGet(path) {
   const r = await timedFetch("/api/" + path + Auth.suffix(path), { headers: { "X-Auth": Auth.get() } });
   if (r.status === 401) throw new UnauthorizedError();
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  if (!r.ok) throw await apiError(r, path);
   return r.json();
 }
 async function apiPost(path, body = {}) {
@@ -57,7 +68,7 @@ async function apiPost(path, body = {}) {
     body: JSON.stringify(body),
   });
   if (r.status === 401) throw new UnauthorizedError();
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  if (!r.ok) throw await apiError(r, path);
   return r.json();
 }
 class UnauthorizedError extends Error {}
@@ -214,40 +225,10 @@ const VIEW_TITLES = {
   dashboard: "Обзор сети", journal: "Журнал работ", apps: "Приложения и сеть",
   traffic: "Соединения и интерфейсы", diag: "Диагностика сети",
   lan: "Локальная сеть", park: "Парк ПК", infra: "Инфраструктура",
-  mesh: "Меш (P2P)",
+  cluster: "Серверный кластер",
   capture: "Захват пакетов",
   security: "Безопасность и IDS", ai: "Аномалии и прогнозы", alerts: "Уведомления",
   history: "История", settings: "Настройки", sysadmin: "Сисадмин",
-};
-
-/* ---- реестр сервисов P2P для вкладки «Меш» ---- */
-const MESH_SERVICES = {
-  webpanel:  { title: "WebPanel",    desc: "состояние узла и сервисы" },
-  netinfo:   { title: "NetInfo",     desc: "топология решётки" },
-  certstool: { title: "CertsTool",   desc: "сертификаты и CryptoPro" },
-  netpulse:  { title: "NetPulse",    desc: "мост узла к центру :8770" },
-  softinv:   { title: "ПОшки",       desc: "инвентарь ПО и способы удаления" },
-  spawner:   { title: "Spawner",     desc: "системный" },
-  compute:   { title: "Compute",     desc: "системный" },
-  generator: { title: "Generator",   desc: "системный" },
-  test:      { title: "Test",        desc: "тестовый" },
-};
-const MESH_METHODS = {
-  wifi_samples: ["latest"],
-  webpanel:  ["node_status", "discover_ui_services"],
-  netinfo:   ["neighbors", "nodes", "services", "find_service"],
-  certstool: ["get_dashboard_data", "list_certificates",
-    "find_certificate_by_subject", "find_certificates_by_subject",
-    "get_certificate_info", "get_cert_sync_digest", "get_install_history",
-    "network_certs", "deploy_certificate", "delete_certificate",
-    "fix_certificate_link", "export_certificate_cer",
-    "export_certificate_pfx", "install_pfx_from_base64", "install_from_node"],
-  netpulse:  ["status", "collect", "alerts", "events", "hosts",
-    "host_detail", "journal", "selftest", "meta", "topology", "map",
-    "l2map", "landevices", "infra", "find_nodes", "peers", "journal_add",
-    "journal_del", "ack", "health_recompute", "set_alias", "runbook",
-    "watchdog_poll", "post", "gather"],
-  softinv:   ["installed_apps", "uninstall_methods", "audit"],
 };
 
 const UI = {
@@ -257,6 +238,7 @@ const UI = {
   captureOn: false,
 
   init() {
+    Topology.init();
     document.querySelectorAll(".view table.tbl").forEach(table => {
       if (table.parentElement.classList.contains("ops-scroll")) return;
       const scroll = document.createElement("div");
@@ -305,7 +287,7 @@ const UI = {
       if (v === "traffic") { this.refreshInterfaces(); this.refreshConns(); }
       if (v === "capture" && this.captureOn) this.captureRefresh(false);
       if (v === "security") this.loadIds();
-      if (v === "mesh" && !$("mesh-engine-status").hidden) this.refreshMeshEngine();
+      if (v === "cluster") this.loadCluster();
       if (v === "alerts") this.loadAlerts();
       if (v === "diag" && MtrActive) this.mtrPoll(true);
     }, 4000);
@@ -358,8 +340,8 @@ const UI = {
     if (view === "operations") Ops.load();
     if (view === "journal") this.loadJournal();
     if (view === "park") this.loadPark();
-    if (view === "infra") { this.loadInfra(); this.loadCustomChecks(); this.loadRouters(); }
-    if (view === "mesh") this.loadMesh();
+    if (view === "infra") { Topology.load(); this.loadInfra(); this.loadCustomChecks(); this.loadRouters(); }
+    if (view === "cluster") this.loadCluster();
     if (view === "sysadmin") this.loadSysadmin();
   },
 
@@ -1261,201 +1243,6 @@ const UI = {
     } catch (e) { toast(String(e), true); }
   },
 
-  renderMap(m) {
-    const box = $("infra-map");
-    const W = 960, H = 460;
-    const gw = m && m.gateway;
-    const self = (m.nodes || []).find(n => n.kind === "master");
-    const others = (m.nodes || []).filter(n =>
-      n !== self && !(n.kind === "router" && n.ip === gw));
-
-    const statusColor = (n) => {
-      if (!n.online) return "#ff5c74";
-      const k = n.karma ?? 100;
-      return k >= 80 ? "#22d3a7" : k >= 50 ? "#f5b942" : "#ff5c74";
-    };
-    const typeIcon = (n) => {
-      const k = n.kind || "host";
-      if (k === "router") return "R";
-      if (k === "switch") return "S";
-      if (k === "server" || k === "infra") return "Srv";
-      if (k === "pc") return "PC";
-      return n.online ? "H" : "!";
-    };
-    const nodeLabel = (n) => {
-      const alias = (n.alias || "").trim();
-      const hn = (n.hostname || "").trim();
-      const nm = (n.name || "").trim();
-      const ip = (n.ip || "").trim();
-      if (alias && alias.toLowerCase() !== ip.toLowerCase() &&
-          alias.toLowerCase() !== nm.toLowerCase()) return alias;
-      if (hn && hn !== "-" && hn.toLowerCase() !== ip.toLowerCase()) return hn;
-      return nm || ip || "?";
-    };
-    const decimals = (n) => {
-      const parts = [];
-      if (n.hostname && n.hostname !== "-") parts.push(n.hostname);
-      if (n.sys_name && n.sys_name !== n.hostname && n.sys_name !== n.ip) parts.push(n.sys_name);
-      if (n.vendor) parts.push(n.vendor);
-      if (n.os) parts.push(n.os);
-      return parts.join(" · ") || "—";
-    };
-    const tooltip = (n) => {
-      const lines = [];
-      lines.push(`${nodeLabel(n)}  (${n.ip || "—"})`);
-      const ident = [];
-      if (n.hostname && n.hostname !== "-") ident.push(`hostname: ${n.hostname}`);
-      if (n.sys_name) ident.push(`SNMP: ${n.sys_name}`);
-      if (ident.length) lines.push(ident.join(" · "));
-      lines.push(`Тип: ${n.kind || "unknown"} · Слой: ${n.layer || "—"}`);
-      lines.push(`Статус: ${n.online ? "онлайн" : "офлайн"} · karma ${n.karma ?? "—"}`);
-      if (n.uptime_h != null) lines.push(`Аптайм: ${n.uptime_h} ч`);
-      lines.push(n.snmp ? "SNMP: ответил" : "SNMP: нет");
-      if (n.sys_descr) lines.push(n.sys_descr);
-      return lines.join("\n");
-    };
-
-    // разбиваем по слоям
-    const lay = { wan: [], sw: [], srv: [], pc: [], offline: [] };
-    others.forEach(n => {
-      const l = n.layer || (n.online ? "host" : "offline");
-      if (l in lay) lay[l].push(n);
-      else if (!n.online) lay.offline.push(n);
-      else lay.pc.push(n);
-    });
-
-    // Горизонтальные слои: Y-координаты центров зон
-    const zones = [
-      { key: "wan", title: "WAN", y: 92, color: "#4f8cff" },
-      { key: "sw", title: "СВИТЧ", y: 182, color: "#a78bfa" },
-      { key: "srv", title: "СЕРВИСЫ", y: 272, color: "#22d3a7" },
-      { key: "pc", title: "ХОСТЫ", y: 362, color: "#cbd5e1" },
-    ];
-    const ZONE_W = 900, ZONE_X = 30;
-    const R = 15;
-
-    let svg = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" style="width:100%">`;
-    // фон
-    svg += `<rect x="0" y="0" width="${W}" height="${H}" fill="#0a1322" rx="10"/>`;
-    // заголовок
-    svg += `<text x="30" y="34" fill="#e2e8f0" font-size="16" font-weight="bold" font-family="system-ui">Топология сети</text>`;
-    svg += `<text x="30" y="52" fill="#8291a7" font-size="11" font-family="system-ui">шлюз: ${esc(gw || "—")} · машин: ${(m.nodes || []).length}</text>`;
-    // легенда
-    const legend = [
-      ["#22d3a7", "online / ok"],
-      ["#f5b942", "проблемы"],
-      ["#ff5c74", "офлайн"],
-      ["#4f8cff", "WAN / router"],
-      ["#a78bfa", "switch"],
-    ];
-    const LG_X0 = 560;
-    legend.forEach(([c, t], i) => {
-      const yy = 24 + i * 20;
-      svg += `<rect x="${LG_X0}" y="${yy}" width="12" height="12" rx="3" fill="${c}"/>`;
-      svg += `<text x="${LG_X0 + 18}" y="${yy + 10}" fill="#8291a7" font-size="10" font-family="system-ui">${esc(t)}</text>`;
-    });
-
-    // зоны и связи
-    zones.forEach(z => {
-      const n = lay[z.key] || [];
-      svg += `<rect x="${ZONE_X}" y="${z.y - 34}" width="${ZONE_W}" height="68" rx="10" fill="#0e1a2e" stroke="#1d2839" stroke-width="1"/>`;
-      svg += `<rect x="${ZONE_X}" y="${z.y - 34}" width="${ZONE_W}" height="68" rx="10" fill="none"/>`;
-      svg += `<text x="${ZONE_X + 10}" y="${z.y - 18}" fill="${z.color}" font-size="9" font-weight="bold" font-family="system-ui" letter-spacing="1">${z.title}</text>`;
-      n.forEach((vm, i) => {
-        if (i > 8) return;
-        const span = ZONE_W - 20;
-        const x = ZONE_X + 20 + (span * (i + 0.5)) / Math.max(n.length, 1);
-        svg += `<line x1="${ZONE_X + 20}" y1="${z.y}" x2="${ZONE_W + ZONE_X - 20}" y2="${z.y}" stroke="#1d2839" stroke-width="0.5"/>`;
-        svg += this._mapNode(vm, x, z.y, R, statusColor(vm), typeIcon(vm),
-                             nodeLabel(vm), tooltip(vm), decimals(vm));
-      });
-    });
-
-    // офлайн зона отдельно
-    if (lay.offline.length) {
-      svg += `<rect x="${ZONE_X}" y="${H - 80}" width="${ZONE_W}" height="58" rx="10" fill="#1a0f16" stroke="#ff5c74" stroke-dasharray="5 4" stroke-width="1"/>`;
-      svg += `<text x="${ZONE_X + 10}" y="${H - 60}" fill="#ff5c74" font-size="9" font-weight="bold" font-family="system-ui" letter-spacing="1">ОФЛАЙН</text>`;
-      lay.offline.forEach((vm, i) => {
-        if (i > 6) return;
-        const span = ZONE_W - 20;
-        const x = ZONE_X + 20 + (span * (i + 0.5)) / Math.max(lay.offline.length, 1);
-        svg += this._mapNode(vm, x, H - 51, R, "#ff5c74", "!", nodeLabel(vm),
-                             tooltip(vm), decimals(vm));
-      });
-    }
-
-    // мастер — отдельная карточка снизу-справа
-    if (self) {
-      const sx = W - 210, sy = 60;
-      svg += `<rect x="${sx}" y="${sy}" width="190" height="52" rx="8" fill="#0e1a2e" stroke="#22d3a7" stroke-width="1.5"/>`;
-      svg += `<circle cx="${sx + 18}" cy="${sy + 18}" r="9" fill="#101724" stroke="#22d3a7" stroke-width="1.5"/>`;
-      svg += `<text x="${sx + 18}" y="${sy + 22}" fill="#22d3a7" font-size="9" text-anchor="middle" font-family="system-ui" font-weight="bold">NP</text>`;
-      svg += `<text x="${sx + 34}" y="${sy + 16}" fill="#e2e8f0" font-size="11" font-weight="bold" font-family="system-ui">${esc((self.name || "NetPulse").slice(0, 20))}</text>`;
-      svg += `<text x="${sx + 34}" y="${sy + 31}" fill="#8291a7" font-size="10" font-family="system-ui">${esc(self.ip || "—")} · главный</text>`;
-      svg += `<text x="${sx + 34}" y="${sy + 44}" fill="#22d3a7" font-size="10" font-family="system-ui">karma ${self.karma ?? 100} · online</text>`;
-      svg += `<title>${esc(tooltip(self))}</title>`;
-      // линия от мастера вниз к хостам
-      svg += `<line x1="${sx + 95}" y1="${sy + 52}" x2="${sx + 95}" y2="${H - 22}" stroke="#1d2839" stroke-width="1" stroke-dasharray="4 3"/>`;
-    }
-
-    svg += "</svg>";
-    box.innerHTML = svg;
-    this._lastMapSvg = svg;
-  },
-  _mapNode(n, x, y, r, col, icon, label, tipText, detail) {
-    const off = n && n.online === false;
-    let s = `<g>`;
-    s += `<title>${esc(tipText || label)}</title>`;
-    s += `<circle cx="${x}" cy="${y}" r="${r}" fill="#101724" stroke="${col}" stroke-width="${off ? 2.5 : 2}"/>`;
-    s += `<text x="${x}" y="${y + 3.5}" fill="${col}" font-size="${icon.length > 2 ? 9 : 11}" text-anchor="middle" font-family="system-ui" font-weight="bold">${esc(icon || "H")}</text>`;
-    s += `<text x="${x}" y="${y + r + 16}" fill="#e2e8f0" font-size="10" text-anchor="middle" font-family="system-ui">${esc(label || "?")}</text>`;
-    s += `<text x="${x}" y="${y + r + 29}" fill="#8291a7" font-size="9" text-anchor="middle" font-family="system-ui">${esc((detail || "").slice(0, 26))}</text>`;
-    if (off) {
-      s += `<text x="${x}" y="${y - r - 6}" fill="#ff5c74" font-size="9" text-anchor="middle" font-family="system-ui">ОФЛАЙН</text>`;
-    }
-    return s + `</g>`;
-  },
-  exportMap(fmt) {
-    const box = $("infra-map");
-    const svgEl = box.querySelector("svg");
-    if (!svgEl) { toast("Нет данных для экспорта", true); return; }
-    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-    const base = `netpulse-topology-${ts}`;
-    if (fmt === "svg") {
-      const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + svgEl.outerHTML;
-      const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
-      this._download(blob, base + ".svg");
-      return;
-    }
-    if (fmt === "json") {
-      const nodes = (window.__lastMap && window.__lastMap.nodes) || [];
-      const data = JSON.stringify(window.__lastMap || { nodes: [] }, null, 2);
-      const blob = new Blob([data], { type: "application/json" });
-      this._download(blob, base + ".json");
-      return;
-    }
-    if (fmt === "png") {
-      const W = 960, H = 460, scale = 2;
-      const xml = new XMLSerializer().serializeToString(svgEl);
-      const svg64 = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        canvas.width = W * scale; canvas.height = H * scale;
-        const ctx = canvas.getContext("2d");
-        ctx.fillStyle = "#0a1322";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.setTransform(scale, 0, 0, scale, 0, 0);
-        ctx.drawImage(img, 0, 0, W, H);
-        canvas.toBlob((b) => {
-          if (b) this._download(b, base + ".png");
-          else toast("PNG: браузер не поддерживает", true);
-        }, "image/png");
-      };
-      img.onerror = () => toast("PNG: ошибка рендера SVG", true);
-      img.src = svg64;
-    }
-  },
   _download(blob, name) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -1482,9 +1269,7 @@ const UI = {
   },
   async loadInfra() {
     try {
-      const [d, m] = await Promise.all([apiGet("infra"), apiGet("map")]);
-      window.__lastMap = Object.assign({ gateway: d.gateway }, m);
-      this.renderMap(window.__lastMap);
+      const d = await apiGet("infra");
       $("infra-status").textContent = d.gateway
         ? `Шлюз по умолчанию: ${d.gateway} · community: "${d.community}" · машин: ${d.devices.length}`
         : `Шлюз не определён · машин: ${d.devices.length}`;
@@ -1521,6 +1306,7 @@ const UI = {
       $("infra-status").textContent =
         `Опрос завершён: живы ${alive}/${r.devices?.length ?? 0}, SNMP ответили ${snmp}`;
       this.loadInfra();
+      Topology.load();
     } catch (e) { toast(String(e), true); }
     btn.disabled = false;
   },
@@ -1972,683 +1758,38 @@ const UI = {
         `<tbody>${rows.map(tr).join("")}</tbody></table>`;
     } catch (e) { $("audit-box").textContent = String(e); }
   },
-  printMap() {
-    const svg = $("infra-map")?.innerHTML || "";
-    if (!svg) { toast("Сначала загрузите топологию", true); return; }
-    const w = window.open("", "_blank", "width=1000,height=620");
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>NetPulse — топология</title>` +
-      `<style>body{margin:16px;font-family:system-ui,sans-serif;background:#fff;color:#111}` +
-      `svg{width:100%;max-width:960px;outline:1px solid #ddd;border-radius:8px;display:block;margin:auto}` +
-      `h2{text-align:center;color:#111}@media print{body{margin:0}}</style></head><body>` +
-      `<h2>NetPulse — топология сети</h2>${svg}</body></html>`);
-    w.document.close();
-    setTimeout(() => { w.focus(); w.print(); }, 350);
-  },
-
-  /* ================= Меш (P2P) ================= */
-
-  async p2pCall(service, method, data, node) {
-    const r = await apiPost("p2pcall", {
-      service, method, data: data || {},
-      node: node || $("rpc-node").value || $("mesh-node").value,
-    });
-    if (!r.ok) throw new Error(r.error || "RPC-ошибка");
-    return r.result;
-  },
-
-  renderMeshEngine(rust) {
-    const engine = $("mesh-engine-status");
-    engine.hidden = !rust;
-    if (rust) {
-      engine.textContent = rust.ready
-        ? `Rust / TCP · порт ${rust.port} · пиры ${rust.peers.length}/${rust.limit}${rust.peers.length ? " · " + rust.peers.map(peer => "127.0.0.1:" + peer.port).join(", ") : ""}`
-        : `Rust / TCP · недоступен · ${rust.error}`;
-    }
-  },
-
-  async refreshMeshEngine() {
+  async loadCluster() {
+    const button = $("cluster-refresh");
+    if (button.disabled) return;
+    button.disabled = true;
+    const message = $("cluster-message");
+    const data = $("cluster-data");
     try {
-      const status = await apiGet("p2pstatus");
-      this.renderMeshEngine(status.rust);
+      const state = await apiGet("clusterstatus");
+      data.hidden = !state.configured;
+      if (!state.configured) {
+        message.textContent = "Кластер не настроен для этого экземпляра NetPulse.";
+        return;
+      }
+      message.textContent = state.quorum ? "Кворум подтверждён" : "Кворум журнала недоступен";
+      $("cluster-quorum").textContent = state.quorum ? "Доступен" : "Недоступен";
+      $("cluster-leader").textContent = state.leader || "Не подтверждён";
+      $("cluster-source").textContent = {primary:"Основной", standby:"Резервный"}[state.telemetry] || "Нет свежих данных";
+      const nodes = Array.isArray(state.nodes) ? state.nodes : [];
+      $("cluster-nodes").innerHTML = nodes.map(node => '<tr><td>' + esc(node.id) +
+        '</td><td>' + (node.reachable ? "Доступен" : "Нет ответа") + '</td><td>' +
+        (node.id === state.leader ? "Лидер" : "Голосующий узел") + '</td></tr>').join("");
     } catch (error) {
+      message.textContent = error.detail
+        ? "Кластер: " + error.detail
+        : "Не удалось получить состояние кластера. Повторите обновление.";
+      data.hidden = true;
       if (error instanceof UnauthorizedError) this.showLogin();
-      $("mesh-engine-status").textContent = "Не удалось обновить состояние Rust / TCP";
+    } finally {
+      button.disabled = false;
     }
   },
 
-  async loadMesh() {
-    try {
-      const st = await apiGet("p2pstatus");
-      this.renderMeshEngine(st.rust);
-      const box = $("mesh-status");
-      if (!st.ok) { box.innerHTML = `<span class='warn'>${esc(st.error || "мост не готов")}</span>`; return; }
-      const stDot = st.connected
-        ? "<span class='ok-dot'></span><b>соединён</b>"
-        : "<span class='off-dot'></span><b class='warn'>нет связи</b>";
-      box.innerHTML =
-        `<div class="kv"><span>Мост</span>${stDot}</div>` +
-        `<div class="kv"><span>ID моста</span><b>${esc(st.node_id)}</b></div>` +
-        `<div class="kv"><span>Целевая нода</span><b>${esc(st.target_node)}</b></div>` +
-        (st.peer_version ? `<div class="kv"><span>Версия протокола</span><b>${esc(st.peer_version)}</b></div>` : "") +
-        `<div class="kv"><span>URI</span><b class='mono' style='font-size:11px'>${esc(st.uri)}</b></div>` +
-        (st.last_error ? `<div class="kv"><span>Ошибка</span><b class='warn'>${esc(st.last_error)}</b></div>` : "");
-      await this.loadMeshNodes();
-      this.loadMeshHeat();
-      this.loadMeshTopo();
-    } catch (e) {
-      if (e instanceof UnauthorizedError) { this.showLogin(); return; }
-      $("mesh-status").innerHTML = `<span class='warn'>${esc(String(e))}</span>`;
-    }
-  },
-
-  heatColor(p) {
-    const v = Math.max(0, Math.min(100, p ?? 0));
-    if (v < 50) return `hsl(140 60% ${38 + v * 0.28}%)`;      // зелёный → жёлто-зелёный
-    if (v < 75) return `hsl(${140 - (v - 50) * 3.6} 80% 45%)`; // → оранжевый
-    return `hsl(${58 - (v - 75) * 2.32} 90% 45%)`;            // → красный
-  },
-
-  sparkDims(id, values, color) {
-    const cv = $(id);
-    if (!cv || !values || values.length < 2) { if (cv) { const { ctx, w, h } = prepCanvas(cv); ctx.clearRect(0, 0, w, h); } return null; }
-    const { ctx, w, h } = prepCanvas(cv);
-    ctx.clearRect(0, 0, w, h);
-    const max = Math.max(...values, 1);
-    const step = w / (values.length - 1);
-    ctx.beginPath();
-    values.forEach((v, i) => {
-      const x = i * step, y = h - 2 - (v / max) * (h - 5);
-      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    });
-    ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
-  },
-
-  async loadMeshHeat() {
-    const box = $("mesh-heat");
-    try {
-      const r = await apiGet("p2pmetrics");
-      if (!r.ok) { box.innerHTML = `<span class='warn'>${esc(r.error || "ошибка")}</span>`; return; }
-      const nodes = r.nodes || {};
-      const errs = r.errors || {};
-      const hist = r.history || {};
-      const list = Object.entries(nodes);
-      if (!list.length) { box.innerHTML = "<span class='muted'>нет данных с нод</span>"; return; }
-      const cell = ([id, m]) => {
-        const cpu = m.cpu ?? 0, mem = m.mem_pct ?? 0;
-        const cpuHist = (hist[id] || []).map(p => p.cpu);
-        const memHist = (hist[id] || []).map(p => p.mem);
-        return `<div class="heat-cell" style="background:${this.heatColor(Math.max(cpu, mem))}">` +
-          `<div class="heat-name" title="${esc(m.host || "")}:${m.port ?? ""}">${esc(id)}</div>` +
-          `<div class="heat-body"><div>CPU <b>${cpu.toFixed?.(0) ?? cpu}%</b></div>` +
-          `<div>RAM <b>${mem}%</b> <span class="muted">${m.mem_used_gb ?? "?"}/${m.mem_total_gb ?? "?"}ГБ</span></div></div>` +
-          `<canvas id="spark-${esc(id)}" class="spark"></canvas></div>`;
-      };
-      box.innerHTML = list.map(cell).join("") +
-        `<div class="heat-legend"><span style="background:${this.heatColor(10)}"></span><span>~0%</span>` +
-        `<span style="background:${this.heatColor(55)}"></span><span>~55%</span>` +
-        `<span style="background:${this.heatColor(90)}"></span><span>~90%</span></div>`;
-      list.forEach(([id, m]) => {
-        this.sparkDims("spark-" + id, (hist[id] || []).map(p => p.cpu), cssVar("--violet"));
-      });
-      if (Object.keys(errs).length) {
-        box.innerHTML += "<div class='muted' style='margin-top:6px'>нет ответа от:" +
-          Object.entries(errs).map(([k, v]) => ` <b>${esc(k)}</b> <span class='warn'>${esc(v)}</span>`).join(";") + "</div>";
-      }
-    } catch (e) {
-      if (e instanceof UnauthorizedError) { this.showLogin(); return; }
-      box.innerHTML = `<span class='warn'>${esc(String(e))}</span>`;
-    }
-  },
-
-  async loadMeshTopo() {
-    const svg = $("mesh-topo-svg");
-    if (!svg) return;
-    if (this._topoTimer) { clearInterval(this._topoTimer); this._topoTimer = null; }
-    const status = $("mesh-topo-status");
-    const detailBox = $("mesh-topo-detail");
-    const node = $("mesh-node").value || $("rpc-node").value;
-    status.textContent = "строю топологию…";
-    let data;
-    try {
-      data = await this.p2pCall("netinfo", "topology", {}, node);
-    } catch (e) {
-      status.innerHTML = `<span class="warn">${esc(String(e))}</span>`;
-      return;
-    }
-    const nodes = data.nodes || [];
-    const clients = data.clients || [];
-    if (!nodes.length) { status.textContent = "нет узлов в решётке"; return; }
-    const all = nodes.concat(clients);
-    const byNid = {}; all.forEach(n => byNid[n.node_id] = n);
-    const edges = (data.edges || []).filter(e => byNid[e.src] && byNid[e.dst]);
-    const root = data.root || data.own;
-    const ns = "http://www.w3.org/2000/svg";
-    const cvar = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#6ad2ff";
-    const isRoot = id => id === root;
-    const isClient = id => !isRoot(id) && !nodes.some(n => n.node_id === id);
-    const radius = id => (isRoot(id) || isClient(id)) ? 24 : 19;
-    const color = id => isRoot(id) ? cvar("--cyan") : (isClient(id) ? "var(--amber)" : "var(--violet)");
-    const W = svg.getAttribute("width") || 880, H = svg.getAttribute("height") || 430;
-    const cx = W / 2, cy = H / 2;
-
-    const pos = {};
-    all.forEach((n, i) => {
-      const a = (i / Math.max(all.length, 1)) * Math.PI * 2;
-      pos[n.node_id] = {
-        x: cx + Math.cos(a) * (isRoot(n.node_id) ? 0 : 150),
-        y: cy + Math.sin(a) * (isRoot(n.node_id) ? 0 : 150),
-        vx: 0, vy: 0,
-      };
-    });
-
-    const map = n => {
-      const node_id = n.node_id || n;
-      const info = byNid[node_id] || {};
-      const online = info.status === "connected" ? `<span class="ok-dot"></span>online` : `<span class="warn">недоступна</span>`;
-      return `<div class="kv"><span>Нода</span><b>${esc(node_id)}</b> ${online}</div>` +
-        (info.host ? `<div class="kv"><span>Адрес</span><b class="mono">${esc(info.host)}:${info.port || 0}</b></div>` : "") +
-        (info.version ? `<div class="kv"><span>Протокол</span><b>${esc(info.version)}</b></div>` : "") +
-        (info.services && info.services.length ? `<div class="kv"><span>Сервисы</span><b style="font-size:11px">${esc(info.services.join(", "))}</b></div>` : "") +
-        `<div class="kv"><span>Связей</span><b>${edges.filter(e => e.src === node_id || e.dst === node_id).length}</b></div>`;
-    };
-
-    if (data.errors && Object.keys(data.errors).length) {
-      status.innerHTML = `<span class="muted">часть узлов молчит:</span> ` +
-        Object.entries(data.errors).map(([k]) => `<span class="warn">${esc(k)}</span>`).join(", ");
-    } else { status.textContent = `${all.length} узлов · ${edges.length} связей · root ${esc(root)}`; }
-
-    const sim = () => {
-      let moved = false;
-      for (let i = 0; i < all.length; i++) {
-        for (let j = i + 1; j < all.length; j++) {
-          const a = pos[all[i].node_id], b = pos[all[j].node_id];
-          const dx = b.x - a.x, dy = b.y - a.y;
-          const d = Math.sqrt(dx * dx + dy * dy) || 1;
-          const minD = radius(all[i].node_id) + radius(all[j].node_id) + 14;
-          if (d < minD * 3) {
-            const f = (minD - d) * 0.012 / (1 + d * 0.02);
-            const ux = dx / d, uy = dy / d;
-            a.vx -= ux * f; a.vy -= uy * f;
-            b.vx += ux * f; b.vy += uy * f;
-          }
-        }
-      }
-      all.forEach(n => {
-        const p = pos[n.node_id];
-        edges.forEach(e => {
-          let pA, pB;
-          if (e.src === n.node_id) { pA = p; pB = pos[e.dst]; }
-          else if (e.dst === n.node_id) { pA = p; pB = pos[e.src]; }
-          else return;
-          const dx = pB.x - pA.x, dy = pB.y - pA.y;
-          const d = Math.sqrt(dx * dx + dy * dy) || 1;
-          const f = (d - 135) * 0.006;
-          pA.vx += (dx / d) * f; pA.vy += (dy / d) * f;
-          pB.vx -= (dx / d) * f; pB.vy -= (dy / d) * f;
-        });
-      });
-      all.forEach(n => {
-        const a = pos[n.node_id];
-        if (!isRoot(n.node_id)) {
-          const dx = cx - a.x, dy = cy - a.y;
-          a.vx += dx * 0.0018; a.vy += dy * 0.0018;
-        }
-        a.vx *= 0.85; a.vy *= 0.85;
-        a.x += a.vx; a.y += a.vy;
-        if (Math.abs(a.vx) + Math.abs(a.vy) > 0.3) moved = true;
-      });
-      return moved;
-    };
-
-    const paint = () => {
-      svg.innerHTML = "";
-      edges.forEach(e => {
-        const a = pos[e.src], b = pos[e.dst];
-        const l = document.createElementNS(ns, "line");
-        l.setAttribute("x1", a.x); l.setAttribute("y1", a.y); l.setAttribute("x2", b.x); l.setAttribute("y2", b.y);
-        l.setAttribute("stroke", e.verified ? cvar("--border") : "var(--amber)");
-        l.setAttribute("stroke-width", e.verified ? 1.5 : 1.2);
-        if (!e.verified) l.setAttribute("stroke-dasharray", "5,4");
-        svg.appendChild(l);
-      });
-      all.forEach(n => {
-        const p = pos[n.node_id];
-        const g = document.createElementNS(ns, "g");
-        const circ = document.createElementNS(ns, "circle");
-        circ.setAttribute("cx", p.x); circ.setAttribute("cy", p.y); circ.setAttribute("r", radius(n.node_id));
-        circ.setAttribute("fill", "#0e1a2e"); circ.setAttribute("stroke", color(n.node_id));
-        circ.setAttribute("stroke-width", 2);
-        g.appendChild(circ);
-        const t = document.createElementNS(ns, "text");
-        t.setAttribute("x", p.x); t.setAttribute("y", p.y + 4);
-        t.setAttribute("text-anchor", "middle"); t.setAttribute("fill", "#dbe4f0");
-        t.setAttribute("font-size", 10); t.setAttribute("font-family", "system-ui");
-        t.textContent = n.node_id;
-        g.appendChild(t);
-        g.addEventListener("click", () => {
-          if (this._topoTimer) { clearInterval(this._topoTimer); this._topoTimer = null; }
-          document.querySelectorAll("#mesh-topo-svg .topo-sel").forEach(s => s.remove());
-          const sel = document.createElementNS(ns, "circle");
-          sel.setAttribute("cx", p.x); sel.setAttribute("cy", p.y); sel.setAttribute("r", radius(n.node_id) + 6);
-          sel.setAttribute("class", "topo-sel");
-          sel.setAttribute("fill", "none"); sel.setAttribute("stroke", "#ffd166");
-          sel.setAttribute("stroke-width", 2);
-          g.appendChild(sel);
-          detailBox.classList.remove("muted");
-          detailBox.innerHTML = map(n);
-        });
-        svg.appendChild(g);
-      });
-    };
-
-    let frames = 0;
-    paint();
-    this._topoTimer = setInterval(() => {
-      if (sim()) paint();
-      if (frames > 120) { clearInterval(this._topoTimer); this._topoTimer = null; }
-      frames++;
-    }, 50);
-  },
-
-  async loadMeshNodes() {
-    const sel = $("mesh-node"), rpcSel = $("rpc-node");
-    const prev = sel.value;
-    try {
-      const r = await apiGet("p2pnodes");
-      if (!r.ok) { $("mesh-nodes").innerHTML = `<span class='warn'>${esc(r.error || "нет связи с решёткой")}</span>`; return; }
-      const nodeIds = [r.node_id].concat(
-        (r.connected || []).map(n => n.node_id).filter(id => id && id !== r.node_id));
-      const opts = nodeIds.map(id => `<option value="${esc(id)}">${esc(id)}</option>`).join("");
-      sel.innerHTML = opts; rpcSel.innerHTML = opts;
-      sel.value = (prev && nodeIds.includes(prev)) ? prev : r.node_id;
-      rpcSel.value = sel.value;
-
-      const dots = (r.connected_count ?? 0);
-      $("mesh-nodes").innerHTML =
-        `<div class="kv"><span>Нода</span><b>${esc(r.node_id)}</b></div>` +
-        `<div class="kv"><span>Подключено</span><b>${dots}</b></div>` +
-        `<div class="kv"><span>Известно</span><b>${r.known_count ?? 0}</b></div>` +
-        `<div class="kv"><span>Сервисов локально</span><b>${(r.all_services || []).length}</b></div>`;
-
-      const row = (n, hub) =>
-        `<tr><td><b>${esc(n.node_id || n)}</b>${hub ? " <span class='muted'>(hub)</span>" : ""}</td>` +
-        `<td class='mono'>${esc(n.host || "—")}:${n.port || 0}</td>` +
-        `<td>${hub ? "<span class='ok-dot'></span>активна" : "<span class='ok-dot'></span>подключена"}</td>` +
-        `<td>${esc(n.version || "")}</td>` +
-        `<td class='mono' style='font-size:11px'>${(n.services || []).map(esc).join(", ") || "—"}</td></tr>`;
-      $("mesh-nodes-table").querySelector("tbody").innerHTML =
-        row({ node_id: r.node_id, services: r.all_services || [], host: "localhost", version: "" }, true) +
-        (r.connected || []).map(n => row(n, false)).join("");
-      await this.loadMeshServices();
-    } catch (e) {
-      if (e instanceof UnauthorizedError) { this.showLogin(); return; }
-      toast(String(e), true);
-    }
-  },
-
-  async loadMeshServices() {
-    const node = $("mesh-node").value, box = $("mesh-services");
-    const rpcNode = $("rpc-node");
-    rpcNode.value = node;
-    this.rpcFillServices([]);
-    if (!node) return;
-    try {
-      const r = await apiGet("p2pservices?node=" + encodeURIComponent(node));
-      if (!r.ok) { box.innerHTML = `<span class='warn'>${esc(r.error || "ошибка")}</span>`; return; }
-      if (rpcNode.value !== node) return;
-      const svcs = r.services || [];
-      if (!svcs.length) { box.innerHTML = "<span class='muted'>сервисов нет</span>"; return; }
-      const chips = svcs.map(s => {
-        const meta = MESH_SERVICES[s];
-        const title = meta ? meta.title : s;
-        return `<button class="btn ghost" style="margin:0" title="${esc((meta && meta.desc) || s)}" ` +
-          `onclick="UI.meshPage('${esc(s)}')">${esc(title)}</button>`;
-      }).join("");
-      box.innerHTML = `<div class="chips-row">${chips}</div>` +
-        `<div class="muted" style="margin-top:4px">клик по сервису — готовая страница справа; всё остальное вызывается через консоль ниже</div>`;
-      this.rpcFillServices(svcs);
-    } catch (e) {
-      box.innerHTML = `<span class='warn'>${esc(String(e))}</span>`;
-    }
-  },
-
-  rpcFillServices(list) {
-    const sel = $("rpc-service");
-    sel.innerHTML = list.map(s => {
-      const meta = MESH_SERVICES[s];
-      return `<option value="${esc(s)}">${esc(meta ? meta.title : s)}</option>`;
-    }).join("");
-    this.rpcFillMethods();
-  },
-
-  rpcFillMethods() {
-    const svc = $("rpc-service").value;
-    $("rpc-method").value = svc === "wifi_samples" ? "latest" : "";
-    $("rpc-methods-dl").innerHTML = (MESH_METHODS[svc] || [])
-      .map(m => `<option value="${esc(m)}"></option>`).join("");
-  },
-
-  async rpcCall() {
-    const service = $("rpc-service").value.trim();
-    const method = $("rpc-method").value.trim();
-    if (!service || !method) { toast("укажите сервис и метод", true); return; }
-    let data = {};
-    const raw = $("rpc-data").value.trim();
-    if (raw) {
-      try { data = JSON.parse(raw); }
-      catch (e) { toast("невалидный JSON параметров", true); return; }
-    }
-    const out = $("rpc-result");
-    out.classList.remove("muted"); out.classList.add("warn");
-    out.textContent = `вызов ${service}.${method} …`;
-    try {
-      const res = await this.p2pCall(service, method, data);
-      out.classList.remove("warn");
-      out.textContent = JSON.stringify(res, null, 2);
-    } catch (e) {
-      out.classList.add("warn");
-      out.textContent = String(e);
-    }
-  },
-
-  async meshPage(service) {
-    const node = $("rpc-node").value || $("mesh-node").value;
-    const meta = MESH_SERVICES[service] || { title: service, desc: "" };
-    $("mesh-page-title").innerHTML = `<b>${esc(meta.title)}</b> <span class="hint">${esc(meta.desc)}</span>`;
-    const page = $("mesh-page");
-    page.innerHTML = "загрузка…";
-    const fns = {
-      netinfo:   () => this.meshRenderNetinfo(node),
-      certstool: () => this.meshRenderCerts(node),
-      webpanel:  () => this.meshRenderWebpanel(node),
-      netpulse:  () => this.meshRenderNetpulse(node),
-      softinv:   () => this.meshRenderSoftinv(node),
-    };
-    const fn = fns[service];
-    if (!fn) {
-      page.innerHTML = `<span class='muted'>нет готовой страницы для <b>${esc(service)}</b> — откройте методы в консоли</span>`;
-      return;
-    }
-    try { await fn(); } catch (e) { page.classList.add("warn"); page.textContent = String(e); }
-  },
-
-  async meshRenderNetinfo(node) {
-    const r = await this.p2pCall("netinfo", "neighbors", {}, node);
-    const row = n => `<tr><td><b>${esc(n.node_id || "?")}</b></td>` +
-      `<td class='mono'>${esc(n.host || "—")}:${n.port || 0}</td>` +
-      `<td>${esc(n.status || "—")}</td><td>${esc(n.version || "")}</td>` +
-      `<td class='mono' style='font-size:11px'>${(n.services || []).map(esc).join(", ") || "—"}</td></tr>`;
-    $("mesh-page").innerHTML =
-      `<div class="kv"><span>Нода</span><b>${esc(r.own || node)}</b> · подключено ${(r.connected || []).length}, всего ${(r.all || []).length}</div>` +
-      `<table class="tbl"><thead><tr><th>Нода</th><th>Адрес</th><th>Статус</th><th>Версия</th><th>Сервисы</th></tr></thead>` +
-      `<tbody>${(r.all || []).map(row).join("") || "<tr><td colspan='5' class='muted'>нет соседей</td></tr>"}</tbody></table>` +
-      `<div class="card-title mt18">Поиск сервиса по узлам <span class="hint">netinfo.find_service</span></div>` +
-      `<div class="row inline"><input id="mesh-svc-q" class="inp grow mono" placeholder="например softinv, certstool, webpanel" onkeydown="if(event.key==='Enter')UI.meshFindService('${esc(node)}')">` +
-      `<button class="btn" onclick="UI.meshFindService('${esc(node)}')">Найти</button></div>` +
-      `<div id="mesh-svc-result" class="result-box mono muted" style="white-space:pre-wrap"></div>`;
-  },
-
-  async meshFindService(node) {
-    const q = $("mesh-svc-q").value.trim();
-    if (!q) return;
-    const out = $("mesh-svc-result");
-    out.classList.remove("warn"); out.textContent = "поиск…";
-    try {
-      const r = await this.p2pCall("netinfo", "find_service", { service: q }, node);
-      out.textContent = JSON.stringify(r, null, 2);
-    } catch (e) { out.classList.add("warn"); out.textContent = String(e); }
-  },
-
-  async meshRenderWebpanel(node) {
-    const r = await this.p2pCall("webpanel", "node_status", {}, node);
-    $("mesh-page").innerHTML =
-      `<div class="kv"><span>Нода</span><b>${esc(r.node_id || node)}</b> · адрес ${esc(r.host || "—")}:${r.port || 0}</div>` +
-      `<div class="kv"><span>Подключено</span><b>${r.connected_count ?? 0}</b> · известно ${r.known_count ?? 0}</div>` +
-      `<div class="kv"><span>Сервисы</span><b>${(r.all_services || []).length}</b></div>` +
-      `<div class="chips-row" style="margin-top:8px">${(r.all_services || []).map(s => `<span class="chip OK" style="text-transform:none">${esc(s)}</span>`).join("") || "<span class='muted'>нет сервисов</span>"}</div>`;
-  },
-
-  async meshRenderCerts(node) {
-    const r = await this.p2pCall("certstool", "get_dashboard_data", {}, node);
-    const certs = r.certificates || [];
-    const valid = c => {
-      const m = (c.valid_to || "").match(/[A-Za-z]{3}\s+\w{3}\s+\d{2}\s+\d{2}:\d{2}:\d{2}\s+\d{4}|(\d{2})\.(\d{2})\.(\d{4})/);
-      const s = (c.valid_to || "").match(/(\d{4})[-/.](\d{2})[-/.](\d{2})/);
-      if (!s) return { t: 0, days: null, label: esc(c.valid_to || "—"), cls: "" };
-      const t = +new Date(+s[1], +s[2] - 1, +s[3]);
-      const days = Math.ceil((t - Date.now()) / 86400000);
-      const cls = days < 0 ? "warn" : (days <= 30 ? "" : "");
-      return { t, days, label: esc(c.valid_to || ""), cls };
-    };
-    const row = c => {
-      const d = valid(c);
-      const hasKey = c.container ? "закрытый ключ в контейнере" : "нет ключа в контейнере";
-      return `<tr><td class='mono' style='font-size:11px' title="${esc(c.container || "")}">${esc(c.thumbprint || "—")}</td>` +
-        `<td>${esc(c.subject_cn || c.subject || "—")}<div class='muted' style='font-size:10px'>${esc(c.issuer_cn || "")}</div></td>` +
-        `<td class='mono' style='font-size:11px'>${esc(c.serial || "—")}</td>` +
-        `<td class="${d.cls}">${d.label}${d.days == null ? "" : (d.days < 0 ? " (истёк)" : (d.days <= 30 ? ` (${d.days} дн)` : ""))}</td>` +
-        `<td class='muted' style='font-size:10px'>${hasKey}</td>` +
-        `<td><button class="mini-btn" onclick="UI.meshCertInfo('${esc(node)}','${esc(c.id || "")}')">i</button>` +
-        `<button class="mini-btn" onclick="UI.meshCertDelete('${esc(node)}','${esc(c.thumbprint || "")}','${esc(c.id || "")}')">✕</button></td></tr>`;
-    };
-    $("mesh-page").innerHTML =
-      `<div class="kv"><span>Сертификатов</span><b>${certs.length}${r.total_certificates ? " / " + r.total_certificates : ""}</b>` +
-      `<span class="muted"> · узел ${esc(node)}</span></div>` +
-      (r.error ? `<div class="warn">${esc(r.error)}</div>` : "") +
-      `<table class="tbl"><thead><tr><th>Отпечаток</th><th>Субъект / издатель</th><th>Серийный</th><th>Действует до</th><th>Ключ</th><th></th></tr></thead>` +
-      `<tbody>${(certs.length ? certs.map(row) : "<tr><td colspan='6' class='muted'>нет сертификатов в реестре узла</td></tr>").join("")}</tbody></table>` +
-      `<div class="card-title mt18">Развернуть сертификат <span class="hint">certstool.deploy_certificate — пути на файловом уровне самого узла</span></div>` +
-      `<div class="row inline">` +
-      `<input id="cc-pfx" class="inp mono" placeholder="путь к PFX, например C:\\certs\\1c.pfx">` +
-      `<input id="cc-cer" class="inp mono" placeholder="путь к CER">` +
-      `<input id="cc-pin" class="inp mono" value="00000000" style="width:110px" placeholder="PIN">` +
-      `<button class="btn accent" onclick="UI.meshCertDeploy('${esc(node)}')">Развернуть</button></div>` +
-      `<div id="cc-res" class="result-box mono muted" style="white-space:pre-wrap">—</div>` +
-      `<div class="row" style="margin-top:10px"><button class="btn" onclick="UI.meshRenderCerts('${esc(node)}')"><svg class="ic sm"><use href="#i-refresh"/></svg>Обновить</button></div>`;
-  },
-
-  async meshCertInfo(node, id) {
-    const r = await this.p2pCall("certstool", "get_dashboard_data", {}, node);
-    const c = (r.certificates || []).find(x => x.id === String(id));
-    const box = $("mesh-page");
-    if (!c) { toast("сертификат не найден", true); return; }
-    const rows = Object.entries(c.raw || {}).map(([k, v]) =>
-      `<tr><td class='muted'>${esc(k)}</td><td class='mono' style='font-size:11px;word-break:break-all'>${esc(String(v))}</td></tr>`).join("");
-    box.innerHTML = `<div class="card-title">${esc(c.subject_cn || c.subject || "")} <button class="mini-btn right" onclick="UI.meshRenderCerts('${esc(node)}')">← назад</button></div>` +
-      `<table class="tbl"><tbody>${rows}</tbody></table>`;
-  },
-
-  async meshCertDelete(node, thumbprint, id) {
-    if (!thumbprint) { toast("нет отпечатка для удаления", true); return; }
-    if (!confirm("Удалить сертификат " + thumbprint + " с узла " + node + "?")) return;
-    try {
-      const r = await this.p2pCall("certstool", "delete_certificate", { thumbprint }, node);
-      toast(r.success ? "сертификат удалён" : (r.error || "ошибка удаления"), !r.success);
-      await this.meshRenderCerts(node);
-    } catch (e) { toast(String(e), true); }
-  },
-
-  async meshCertDeploy(node) {
-    const pfx = $("cc-pfx").value.trim(), cer = $("cc-cer").value.trim(), pin = $("cc-pin").value.trim();
-    if (!pfx || !cer) { toast("укажите пути PFX и CER", true); return; }
-    const out = $("cc-res");
-    out.classList.remove("warn"); out.textContent = "разворачивание…";
-    try {
-      const r = await this.p2pCall("certstool", "deploy_certificate", { pfx_path: pfx, cer_path: cer, pin: pin || "00000000" }, node);
-      out.textContent = JSON.stringify(r, null, 2);
-      if (r.success) toast("сертификат развёрнут");
-    } catch (e) { out.classList.add("warn"); out.textContent = String(e); }
-  },
-
-  async meshGlobalSoft() {
-    const box = $("mesh-global-soft");
-    box.innerHTML = "обход узлов…";
-    let nodes = [];
-    try {
-      const n = await apiGet("p2pnodes");
-      nodes = [n.node_id].concat((n.connected || []).map(x => x.node_id));
-    } catch (e) { box.innerHTML = `<span class='warn'>${esc(String(e))}</span>`; return; }
-    const rows = [];
-    for (const node of nodes) {
-      try {
-        const r = await this.p2pCall("softinv", "installed_apps", {}, node);
-        const list = r.apps || [];
-        rows.push({ node, count: list.length, apps: list });
-      } catch (e) { rows.push({ node, count: null, apps: [], err: String(e) }); }
-    }
-    const totals = rows.filter(r => r.count != null);
-    const all = totals.flatMap(r => r.apps);
-    const nameNodeCount = {};
-    const nameVersion = {};
-    const nameQuiet = {};
-    totals.forEach(t => {
-      t.apps.forEach(a => {
-        const k = (a.name || "?").toLowerCase();
-        nameNodeCount[k] = nameNodeCount[k] || new Set();
-        nameNodeCount[k].add(t.node);
-        nameVersion[k] = a.version || "";
-        if (a.quiet_uninstall_string) nameQuiet[k] = true;
-      });
-    });
-    const appsOnAll = all.length && totals.length
-      ? Object.keys(nameNodeCount)
-          .filter(k => nameNodeCount[k].size === totals.length)
-          .map(k => ({ name: k, version: nameVersion[k], count: nameNodeCount[k].size, quiet: nameQuiet[k] ? "да" : "" }))
-      : [];
-    const withQuiet = all.filter(a => a.quiet_uninstall_string).length;
-    const totalsRow = totals.map(t =>
-      `<tr><td><b>${esc(t.node)}</b></td>` +
-      `<td>${t.count == null ? `<span class='warn'>нет softinv</span>` : t.count}</td>` +
-      `<td>${t.apps.filter(a => a.quiet_uninstall_string).length}</td></tr>`).join("");
-    const commonRow = appsOnAll.map(a =>
-      `<tr><td><b>${esc(a.name)}</b></td><td>${esc(a.version || "")}</td><td>${a.count}</td><td>${a.quiet}</td></tr>`).join("");
-    box.innerHTML =
-      `<div class="kv"><span>Узлов опрошено</span><b>${totals.length}</b></div>` +
-      `<table class="tbl"><thead><tr><th>Узел</th><th>Программ</th><th>Тихое удаление</th></tr></thead><tbody>${totalsRow}</tbody></table>` +
-      (appsOnAll.length ?
-        `<div class="card-title mt18">Установлено на всех узлах</div>` +
-        `<table class="tbl"><thead><tr><th>Программа</th><th>Версия</th><th>На узлах</th><th>Тихое</th></tr></thead><tbody>${commonRow}</tbody></table>` : "") +
-      `<div class="muted" style="margin-top:8px">тихих команд удаления суммарно: <b>${withQuiet}</b></div>` +
-      `<div class="row" style="margin-top:8px"><button class="btn" onclick="UI.meshGlobalSoft()">Обновить</button></div>`;
-  },
-
-  async meshAudit() {
-    const box = $("mesh-audit");
-    box.innerHTML = "сбор данных…";
-    const checks = [];
-    const item = (name, ok, note) =>
-      `<div class="kv${ok ? "" : " warn"}"><span class="${ok ? "ok-dot" : "off-dot"}"></span>` +
-      `<b>${esc(name)}</b> &nbsp;<span class="muted">${esc(note)}</span></div>`;
-    try {
-      const st = await apiGet("p2pstatus");
-      const n = await apiGet("p2pnodes");
-      const hub = n.node_id || "—";
-      const connected = (n.connected || []).length;
-
-      // 1. Мост к решётке
-      checks.push(item("Мост подключён", st.connected,
-        st.connected ? `к ${st.target_node} (ws://127.0.0.1:${new URL(st.uri || "").port || 9000})` : st.last_error || "нет связи"));
-
-      // 2. Доступ к решётке — только loopback
-      const loopback = /127\.0\.0\.1|localhost/.test(st.uri || "");
-      checks.push(item("Мост слушает только loopback", loopback,
-        loopback ? `URI: ${st.uri}` : "мост открыт в сеть — рекомендуется 127.0.0.1"));
-
-      // 3. Шифрование трафика решётки
-      checks.push(item("Шифрование канала (TLS/WSS)", false,
-        "ноды решётки работают по незашифрованному ws:// — в доверенной LAN приемлемо, в инете — недопустимо"));
-
-      // 4. Версии протокола
-      const versions = [...new Set((n.connected || []).map(x => x.version || "").filter(Boolean))];
-      checks.push(item("Версии протокола едины", versions.every(v => v === "1.0") && versions.length > 0,
-        versions.join(", ") || "—"));
-
-      // 5. Незнакомые клиенты в таблице
-      const connectedIds = (n.connected || []).map(x => x.node_id);
-      const suspects = connectedIds.filter(id => id && !/node\d|webpanel|hub/i.test(id));
-      checks.push(item("Неизвестных клиентов нет", suspects.length === 0,
-        suspects.length ? ("в таблице: " + suspects.join(", ")) : `подключено: [${connectedIds.join(", ") || "—"}]`));
-
-      // 6. Авторизация веб-портала
-      let authOn = false;
-      try { const w = await apiGet("whoami"); authOn = !!w.auth_enabled; } catch (e) {}
-      checks.push(item("Авторизация веб-портала включена", authOn,
-        authOn ? "токен обязателен" : "web_auth_enabled — включите перед открытием доступа из сети"));
-
-      checks.push(item("ПОшки (softinv) установлены на узлах",
-        (n.connected || []).some(x => (x.services || []).includes("softinv")),
-        "инвентарь ПО доступен через RPC"));
-
-      box.innerHTML = checks.join("") +
-        `<div class="muted" style="margin-top:10px">N-м рекомендаций по усилению: TLS для решётки, авторизация перед публичным доступом, файрвол только на нужные порты (${hub} : 9000).</div>`;
-    } catch (e) {
-      box.innerHTML = `<span class='warn'>${esc(String(e))}</span>`;
-    }
-  },
-
-  async meshRenderNetpulse(node) {
-    const page = $("mesh-page");
-    page.innerHTML = "сбор данных моста…";
-    try {
-      const st = await this.p2pCall("netpulse", "status", {}, node).catch(() => null);
-      let find = null, peers = null;
-      try { find = await this.p2pCall("netpulse", "find_nodes", { service: "netpulse" }, node); } catch (e) {}
-      try { peers = await this.p2pCall("netpulse", "peers", {}, node); } catch (e) {}
-      const rows = [];
-      if (st)
-        rows.push(`<div class="kv"><span>Статус</span><b>${esc(st.status || "")}</b>${st.url ? ` · ${esc(st.url)}` : ""}</div>`);
-      if (find && Array.isArray(find) && find.length)
-        rows.push(`<div class="kv"><span>Узлов с мостом netpulse</span><b>${find.length}</b> · ${find.map(f => esc(f.node_id || f)).join(", ")}</div>`);
-      if (peers && Array.isArray(peers))
-        rows.push(`<div class="kv"><span>Соседи по мосту</span><b>${peers.length}</b></div>`);
-      page.innerHTML = rows.join("") ||
-        `<span class='muted'>нет данных с моста netpulse на узле ${esc(node)}</span>` +
-        `<div class="muted" style="margin-top:8px">методы: status, collect, hosts, journal, map, topology, find_nodes…</div>`;
-    } catch (e) { page.classList.add("warn"); page.textContent = String(e); }
-  },
-
-  async meshRenderSoftinv(node) {
-    const apps = await this.p2pCall("softinv", "installed_apps", {}, node);
-    const list = apps.apps || apps || [];
-    const full = await this.p2pCall("softinv", "audit", {}, node).catch(() => null);
-    const row = a => `<tr><td><b>${esc(a.name || "—")}</b></td>` +
-      `<td>${esc(a.version || "")}</td><td>${esc(a.publisher || "")}</td>` +
-      `<td class='mono' style='font-size:11px'>${a.quiet_uninstall_string ? "<span class='ok'>тихо</span>" : (a.uninstall_string ? "есть" : "—")}</td>` +
-      `<td class='mono' style='font-size:11px'>${a.is_msi ? "MSI" : ""}</td>` +
-      `<td>${a.size_mb ? a.size_mb + " МБ" : "—"}</td>` +
-      `<td><button class="mini-btn" onclick="UI.meshSoftMethods('${esc(node)}','${esc(a.name)}')">как удалить</button></td></tr>`;
-    $("mesh-page").innerHTML =
-      `<div class="kv"><span>Узел</span><b>${esc(node)}</b>` +
-      (full ? ` · программ: <b>${full.total}</b> (с системными), с удалением ${full.with_uninstall}, тихих ${full.with_quiet}, MSI ${full.msi}` : "") +
-      `</div>` +
-      (full && full.biggest && full.biggest.length ?
-        `<div class="kv muted">топ по размеру: ${full.biggest.slice(0, 5).map(b => esc(b.name)).join(", ")}</div>` : "") +
-      `<input class="inp" id="sw-filter" placeholder="фильтр…" style="margin:8px 0" oninput="UI.meshSoftFilter()">` +
-      `<table class="tbl" id="mesh-soft-table"><thead><tr><th>Программа</th><th>Версия</th><th>Издатель</th><th>Тихое удаление</th><th>MSI</th><th>Размер</th><th></th></tr></thead>` +
-      `<tbody>${(list.length ? list : [{ name: "нет данных", version: "", publisher: "", quiet_uninstall_string: "", is_msi: false, size_mb: 0 }]).map(row).join("")}</tbody></table>` +
-      `<div class="row" style="margin-top:10px"><button class="btn" onclick="UI.meshRenderSoftinv('${esc(node)}')"><svg class="ic sm"><use href="#i-refresh"/></svg>Обновить</button></div>`;
-  },
-
-  meshSoftFilter() {
-    const q = ($("sw-filter").value || "").toLowerCase();
-    document.querySelectorAll("#mesh-soft-table tbody tr").forEach(tr => {
-      tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? "" : "none";
-    });
-  },
-
-  async meshSoftMethods(node, name) {
-    try {
-      const r = await this.p2pCall("softinv", "uninstall_methods", {}, node);
-      const app = (r.apps || []).find(a => a.name === name) || {};
-      const methods = app.methods || [];
-      const rows = methods.map(m =>
-        `<tr><td class='muted'>${esc(m.kind)}</td><td class='mono' style='font-size:11px;word-break:break-all'>${esc(m.command)}</td></tr>`).join("");
-      $("mesh-page").innerHTML =
-        `<div class="card-title">Способы удаления: <b>${esc(name)}</b> <button class="mini-btn right" onclick="UI.meshRenderSoftinv('${esc(node)}')">← назад</button></div>` +
-        (rows ? `<table class="tbl"><thead><tr><th>Тип</th><th>Команда</th></tr></thead><tbody>${rows}</tbody></table>` : `<span class='muted'>не найдено</span>`) +
-        `<div class="muted" style="margin-top:8px">Запуск удаления в UI намеренно не производится — только показан штатный способ, выполните вручную на узле.</div>`;
-    } catch (e) { $("mesh-page").textContent = String(e); }
-  },
 };
 
 window.UI = UI;

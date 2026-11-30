@@ -121,21 +121,38 @@ async fn bounded_json_limit(
     mut response: reqwest::Response,
     limit: usize,
 ) -> Option<(axum::body::Bytes, Value)> {
-    if response.status() != StatusCode::OK
+    let status = response.status();
+    if status != StatusCode::OK
         || response
             .content_length()
             .is_some_and(|len| len > limit as u64)
     {
+        eprintln!("[netpulse-cluster] upstream HTTP {status}, body limit {limit}");
         return None;
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.ok()? {
+    loop {
+        let chunk = match response.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            Err(err) => {
+                eprintln!("[netpulse-cluster] upstream stream error: {err}");
+                return None;
+            }
+        };
         if bytes.len() + chunk.len() > limit {
+            eprintln!("[netpulse-cluster] upstream body exceeds {limit} bytes");
             return None;
         }
         bytes.extend_from_slice(&chunk);
     }
-    let parsed = serde_json::from_slice(&bytes).ok()?;
+    let parsed = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(err) => {
+            eprintln!("[netpulse-cluster] invalid upstream JSON: {err}");
+            return None;
+        }
+    };
     Some((bytes.into(), parsed))
 }
 
@@ -284,23 +301,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let client = client.build()?;
-    let journal = journal::router(client.clone(), &token)?;
     let listener = TcpListener::bind(bind).await?;
     let (primary_tx, primary_rx) = watch::channel(None);
     let (standby_tx, standby_rx) = watch::channel(None);
+    let client_for_journal = client.clone();
     let workers = [
         tokio::spawn(poll_backend(client.clone(), primary, primary_tx)),
         tokio::spawn(poll_backend(client, standby, standby_tx)),
     ];
+    let cluster = Cluster {
+        primary: primary_rx,
+        standby: standby_rx,
+        token: token.into(),
+    };
+    let journal = journal::router(client_for_journal, cluster.clone())?;
     let app = Router::new()
         .route("/healthz", get(health))
         .route("/readyz", get(ready))
         .route("/api/state", get(state))
-        .with_state(Cluster {
-            primary: primary_rx,
-            standby: standby_rx,
-            token: token.into(),
-        })
+        .with_state(cluster)
         .merge(journal);
     println!("NetPulse cluster on {}", listener.local_addr()?);
     let result = axum::serve(listener, app)

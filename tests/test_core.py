@@ -70,7 +70,7 @@ def test_db_localtime_filters():
     db.execute(
         "INSERT INTO traffic (timestamp, speed) VALUES (?, ?)", (now_iso, 123.0))
     rows = db.execute(
-        """SELECT speed FROM traffic WHERE timestamp > datetime('now','localtime','-1 hour')""",
+        """SELECT speed FROM traffic WHERE datetime(timestamp )> datetime('now','localtime','-1 hour')""",
         fetch=True)
     assert rows and abs(rows[0]["speed"] - 123.0) < 0.01
     db.close()

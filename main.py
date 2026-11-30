@@ -138,7 +138,7 @@ def make_training_data_provider(db_manager):
         traffic = db_manager.execute(
             """SELECT timestamp, speed, bytes_in_delta AS bytes_in
                FROM traffic
-               WHERE speed IS NOT NULL AND timestamp > datetime('now', 'localtime', '-2 hours')
+               WHERE speed IS NOT NULL AND datetime(timestamp )> datetime('now', 'localtime', '-2 hours')
                ORDER BY timestamp DESC LIMIT 500""",
             fetch=True
         ) or []
@@ -146,7 +146,7 @@ def make_training_data_provider(db_manager):
         pings = db_manager.execute(
             """SELECT timestamp, ping_ms, jitter
                FROM pings
-               WHERE ping_ms IS NOT NULL AND timestamp > datetime('now', 'localtime', '-2 hours')
+               WHERE ping_ms IS NOT NULL AND datetime(timestamp )> datetime('now', 'localtime', '-2 hours')
                ORDER BY timestamp DESC LIMIT 500""",
             fetch=True
         ) or []
@@ -187,7 +187,7 @@ def main():
         db_manager = DatabaseManager()
 
         # Сниффер трафика
-        sniffer = Sniffer()
+        sniffer = Sniffer(config.get("sniffer_mode", "auto"))
         sniffer.set_db_callback(
             lambda speed, bytes_in, bytes_out, bytes_in_delta, bytes_out_delta:
             db_manager.execute(

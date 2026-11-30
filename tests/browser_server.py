@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix='netpulse-fixture-') as directory:
     port = int(os.environ.get('NP_FIXTURE_PORT', '8796'))
     host = os.environ.get('NP_FIXTURE_HOST', '127.0.0.1')
     merge_updates(cfg, {'web_auth_enabled': True, 'web_token': 'ci-admin',
-        'web_port': port, 'web_host': host, 'p2p': {'enabled': False},
+        'web_port': port, 'web_host': host,
         'ai': {'enabled': False},
         'web_users': [{'name': 'Viewer', 'token': 'ci-viewer', 'role': 'viewer'}],
         'mikrotik': {'enabled': True, 'devices': [{'id': 'lab',

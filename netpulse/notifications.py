@@ -47,7 +47,18 @@ class Notifications:
             if not cfg.get('enabled') or self.stopped.is_set():
                 continue
             if not self.slots.acquire(blocking=False):
-                break
+                # Очередь заполнена: канал не должен тихо исчезать — фиксируем
+                # пропуск в истории и пробуем остальные каналы.
+                ident = uuid.uuid4().hex
+                try:
+                    with self.svc.db.connection() as con:
+                        con.execute('INSERT INTO notification_delivery VALUES(?,?,?,?,?,?,?,?)',
+                                    (ident, channel, str(title)[:160], 'skipped', 0,
+                                     'очередь заполнена', time.time(), time.time()))
+                        con.commit()
+                except Exception:
+                    pass
+                continue
             ident = uuid.uuid4().hex
             try:
                 with self.svc.db.connection() as con:

@@ -14,7 +14,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 def is_admin():
-    """Проверка прав администратора (Windows)"""
+    """Проверка прав администратора: Windows — IsUserAnAdmin, POSIX — root."""
+    if os.name != "nt":
+        geteuid = getattr(os, "geteuid", None)
+        return bool(geteuid and geteuid() == 0)
     try:
         import ctypes
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
