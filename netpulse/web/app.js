@@ -99,11 +99,15 @@ function cssVar(name) {
 function prepCanvas(cv) {
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth || cv.parentElement.clientWidth || 600;
-  const h = parseInt(cv.getAttribute("height")) || 160;
-  if (cv.width !== w * dpr || cv.height !== h * dpr) {
-    cv.width = w * dpr; cv.height = h * dpr;
-    cv.style.height = h + "px";
+  const spark = cv.classList.contains("spark");
+  const h = spark ? cv.clientHeight || 28 : Number(cv.dataset.chartHeight ??= cv.getAttribute("height") || 160);
+  const pixelsW = Math.round(w * dpr);
+  const pixelsH = Math.round(h * dpr);
+  if (cv.width !== pixelsW || cv.height !== pixelsH) {
+    cv.width = pixelsW;
+    cv.height = pixelsH;
   }
+  if (!spark) cv.style.height = h + "px";
   const ctx = cv.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w, h };
@@ -121,12 +125,10 @@ function areaSeries(ctx, w, h, values, color, maxOverride = null) {
   const max = Math.max(maxOverride || 0, ...values.map(v => v ?? 0), 1) * 1.15;
   const step = w / Math.max(values.length - 1, 1);
   const pts = values.map((v, i) => [i * step, h - ((v ?? 0) / max) * h * 0.92]);
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, color + "55"); grad.addColorStop(1, color + "00");
   ctx.beginPath(); ctx.moveTo(0, h);
   pts.forEach(([x, y]) => ctx.lineTo(x, y));
   ctx.lineTo(pts[pts.length - 1][0], h); ctx.closePath();
-  ctx.fillStyle = grad; ctx.fill();
+  ctx.fillStyle = color + "19"; ctx.fill();
   ctx.beginPath();
   pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
   ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
@@ -209,12 +211,12 @@ function sparklineSVG(values, color) {
 
 const VIEW_TITLES = {
   operations: "Операционный центр",
-  dashboard: "Дашборд", journal: "Журнал работ", apps: "Приложения и сеть",
+  dashboard: "Обзор сети", journal: "Журнал работ", apps: "Приложения и сеть",
   traffic: "Соединения и интерфейсы", diag: "Диагностика сети",
   lan: "Локальная сеть", park: "Парк ПК", infra: "Инфраструктура",
   mesh: "Меш (P2P)",
   capture: "Захват пакетов",
-  security: "Безопасность и IDS", ai: "AI-аналитика", alerts: "Алерты",
+  security: "Безопасность и IDS", ai: "Аномалии и прогнозы", alerts: "Уведомления",
   history: "История", settings: "Настройки", sysadmin: "Сисадмин",
 };
 
@@ -255,6 +257,13 @@ const UI = {
   captureOn: false,
 
   init() {
+    document.querySelectorAll(".view table.tbl").forEach(table => {
+      if (table.parentElement.classList.contains("ops-scroll")) return;
+      const scroll = document.createElement("div");
+      scroll.className = "table-scroll";
+      table.before(scroll);
+      scroll.append(table);
+    });
     document.querySelectorAll(".nav-btn").forEach(b =>
       b.addEventListener("click", () => this.switchView(b.dataset.view)));
     $("theme-toggle").addEventListener("change", e => {
@@ -285,8 +294,10 @@ const UI = {
       }
     }, 3000);
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') $('sidebar').classList.remove('open');
+      if (event.key === 'Escape' && $('sidebar').classList.contains('open')) this.setMenu(false);
     });
+
+    $("menu-shade").addEventListener("click", () => this.setMenu(false));
 
     setInterval(() => {
       const v = this.currentView;
@@ -294,11 +305,23 @@ const UI = {
       if (v === "traffic") { this.refreshInterfaces(); this.refreshConns(); }
       if (v === "capture" && this.captureOn) this.captureRefresh(false);
       if (v === "security") this.loadIds();
+      if (v === "mesh" && !$("mesh-engine-status").hidden) this.refreshMeshEngine();
       if (v === "alerts") this.loadAlerts();
       if (v === "diag" && MtrActive) this.mtrPoll(true);
     }, 4000);
 
     // Notification permission is requested only by an explicit user action.
+  },
+
+  setMenu(open, returnFocus = true) {
+    const sidebar = $("sidebar");
+    const hadFocus = sidebar.contains(document.activeElement);
+    sidebar.classList.toggle("open", open);
+    $("menu-shade").hidden = !open;
+    const toggle = document.querySelector(".burger");
+    toggle.setAttribute("aria-expanded", String(open));
+    if (open) sidebar.querySelector(".nav-btn.active")?.focus();
+    else if (hadFocus && returnFocus) toggle.focus();
   },
 
   hashView() {
@@ -310,12 +333,19 @@ const UI = {
     if (!VIEW_TITLES[view]) view = "dashboard";
     this.currentView = view;
     try { history.replaceState(null, "", "#" + view); } catch (e) {}
-    document.querySelectorAll(".nav-btn").forEach(b =>
-      b.classList.toggle("active", b.dataset.view === view));
+    document.querySelectorAll(".nav-btn").forEach(b => {
+      const current = b.dataset.view === view;
+      b.classList.toggle("active", current);
+      if (current) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
     document.querySelectorAll(".view").forEach(v =>
       v.classList.toggle("active", v.id === "view-" + view));
     $("view-title").textContent = VIEW_TITLES[view] || view;
-    $("sidebar").classList.remove("open");
+    if ($("sidebar").classList.contains("open")) {
+      this.setMenu(false, false);
+      $("main-content").focus({ preventScroll: true });
+    }
 
     if (view === "traffic") { this.refreshInterfaces(); this.refreshConns(); }
     if (view === "lan") this.lanDevices();
@@ -451,7 +481,7 @@ const UI = {
         `${snap.forecast.slope_kbps_per_min} KB/s в минуту</span>`;
       $("fc-note").classList.remove("hidden");
       $("fc-note").textContent =
-        `прогноз AI: ${fmtNum(snap.forecast.predicted_kbps_5min)} KB/s`;
+        `прогноз: ${fmtNum(snap.forecast.predicted_kbps_5min)} KB/s`;
     }
 
     if (snap.quota) {
@@ -1957,9 +1987,30 @@ const UI = {
     return r.result;
   },
 
+  renderMeshEngine(rust) {
+    const engine = $("mesh-engine-status");
+    engine.hidden = !rust;
+    if (rust) {
+      engine.textContent = rust.ready
+        ? `Rust / TCP · порт ${rust.port} · пиры ${rust.peers.length}/${rust.limit}${rust.peers.length ? " · " + rust.peers.map(peer => "127.0.0.1:" + peer.port).join(", ") : ""}`
+        : `Rust / TCP · недоступен · ${rust.error}`;
+    }
+  },
+
+  async refreshMeshEngine() {
+    try {
+      const status = await apiGet("p2pstatus");
+      this.renderMeshEngine(status.rust);
+    } catch (error) {
+      if (error instanceof UnauthorizedError) this.showLogin();
+      $("mesh-engine-status").textContent = "Не удалось обновить состояние Rust / TCP";
+    }
+  },
+
   async loadMesh() {
     try {
       const st = await apiGet("p2pstatus");
+      this.renderMeshEngine(st.rust);
       const box = $("mesh-status");
       if (!st.ok) { box.innerHTML = `<span class='warn'>${esc(st.error || "мост не готов")}</span>`; return; }
       const stDot = st.connected
@@ -2017,7 +2068,7 @@ const UI = {
         const cpu = m.cpu ?? 0, mem = m.mem_pct ?? 0;
         const cpuHist = (hist[id] || []).map(p => p.cpu);
         const memHist = (hist[id] || []).map(p => p.mem);
-        return `<div class="heat-cell" style="background:linear-gradient(160deg,${this.heatColor(cpu)},${this.heatColor(mem)})">` +
+        return `<div class="heat-cell" style="background:${this.heatColor(Math.max(cpu, mem))}">` +
           `<div class="heat-name" title="${esc(m.host || "")}:${m.port ?? ""}">${esc(id)}</div>` +
           `<div class="heat-body"><div>CPU <b>${cpu.toFixed?.(0) ?? cpu}%</b></div>` +
           `<div>RAM <b>${mem}%</b> <span class="muted">${m.mem_used_gb ?? "?"}/${m.mem_total_gb ?? "?"}ГБ</span></div></div>` +

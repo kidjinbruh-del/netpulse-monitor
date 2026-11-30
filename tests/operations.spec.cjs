@@ -58,3 +58,31 @@ test('administrator creates and verifies a consistent backup',async({page})=>{
  await page.getByRole('button',{name:'Проверить архив',exact:true}).click();
  await expect(page.locator('#settings-status')).toContainText('Архив исправен.',{timeout:30000});
 });
+
+
+test('mobile navigation, theme and table widths', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base);
+  await page.locator('#login-token').fill('ci-admin');
+  await page.getByRole('button',{name:'Войти',exact:true}).click();
+  await expect(page.locator('#login-overlay')).toBeHidden();
+  const menu = page.getByRole('button',{name:'Меню разделов'});
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded','true');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveAttribute('aria-expanded','false');
+  await expect(menu).toBeFocused();
+  const sections = await page.locator('nav button[data-view]').evaluateAll(
+    buttons => buttons.map(button => button.dataset.view));
+  for (const section of sections) {
+    await menu.click();
+    const button = page.locator(`nav button[data-view="${section}"]`);
+    await button.click();
+    await expect(button).toHaveAttribute('aria-current','page');
+    await expect(page.locator(`#view-${section}`)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  }
+  await menu.click();
+  await page.locator('label:has(#theme-toggle)').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light');
+});
