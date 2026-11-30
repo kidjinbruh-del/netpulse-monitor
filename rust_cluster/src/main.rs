@@ -1,3 +1,5 @@
+mod journal;
+
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -275,6 +277,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let client = client.build()?;
+    let journal = journal::router(client.clone(), &token)?;
     let listener = TcpListener::bind(bind).await?;
     let (primary_tx, primary_rx) = watch::channel(None);
     let (standby_tx, standby_rx) = watch::channel(None);
@@ -290,7 +293,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             primary: primary_rx,
             standby: standby_rx,
             token: token.into(),
-        });
+        })
+        .merge(journal);
     println!("NetPulse cluster on {}", listener.local_addr()?);
     let result = axum::serve(listener, app)
         .with_graceful_shutdown(async {

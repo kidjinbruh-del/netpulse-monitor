@@ -32,6 +32,25 @@ jobs:
       - run: node --check netpulse/web/operations.js
       - run: node tests/frontend.cjs
 
+  cluster-three-vms:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Prepare VM tooling and guest kernel
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static linux-image-virtual cpio nftables zstd musl
+      - run: cargo build --release --locked --manifest-path rust_cluster/Cargo.toml
+      - name: Verify replication on three virtual machines
+        run: sudo bash tools/cluster_vm_lab.sh rust_cluster/target/release/netpulse-cluster
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: netpulse-three-vm-evidence
+          path: test-results/cluster-vm/
+
   prometheus-config:
     runs-on: ubuntu-latest
     steps:
