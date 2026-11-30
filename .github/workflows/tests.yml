@@ -21,9 +21,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --manifest-path rust_engine/Cargo.toml
       - run: cargo build --release --locked --manifest-path rust_engine/Cargo.toml
+      - run: cargo test --locked --manifest-path rust_cluster/Cargo.toml
+      - run: cargo build --release --locked --manifest-path rust_cluster/Cargo.toml
       - run: python -m pytest -q
         env:
           NP_RUST_MESH_BINARY: ${{ github.workspace }}/rust_engine/target/release/netpulse-mesh${{ runner.os == 'Windows' && '.exe' || '' }}
+          NP_RUST_CLUSTER_BINARY: ${{ github.workspace }}/rust_cluster/target/release/netpulse-cluster${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node --check netpulse/web/app.js
       - run: node --check netpulse/web/sw.js
       - run: node --check netpulse/web/operations.js

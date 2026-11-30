@@ -42,3 +42,4 @@ playwright-report/
 
 .local-toolchain/
 rust_engine/target/
+rust_cluster/target/
