@@ -6,7 +6,7 @@
 ![Version](https://img.shields.io/badge/version-2.7.1-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-informational)
 ![Tests](https://github.com/kidjinbruh-del/netpulse-monitor/actions/workflows/tests.yml/badge.svg)
-![License](https://img.shields.io/badge/license-MIT-green)
+![License](https://img.shields.io/badge/license-AGPL--3.0--only-green)
 ![Platform](https://img.shields.io/badge/platform-Linux%20%2F%20Windows-lightgrey)
 
 Linux Mint 22.x: `bash install_mint.sh` — [установка и запуск](docs/LINUX-MINT.md).
@@ -349,7 +349,9 @@ _legacy/             архив первой версии
 
 ## 10. Лицензия и контрибьюторы
 
-NetPulse — [MIT](LICENSE). Отдельный [серверный кластер](rust_cluster/) — [AGPL-3.0](rust_cluster/LICENSE).
+NetPulse и его серверный шлюз распространяются по [GNU AGPL версии 3](LICENSE) (SPDX: `AGPL-3.0-only`).
+
+Copyright © 2026 kidjinbruh-del. Уведомление MIT для исходников, ранее распространявшихся под MIT, сохранено в [LICENSE-MIT](LICENSE-MIT).
 
 История вкладов — в [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
