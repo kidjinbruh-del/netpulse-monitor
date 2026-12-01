@@ -351,7 +351,7 @@ _legacy/             архив первой версии
 
 NetPulse и его серверный шлюз распространяются по [GNU AGPL версии 3](LICENSE) (SPDX: `AGPL-3.0-only`).
 
-Copyright © 2026 kidjinbruh-del. Уведомление MIT для исходников, ранее распространявшихся под MIT, сохранено в [LICENSE-MIT](LICENSE-MIT).
+Copyright © 2026 kidjinbruh-del. Исторические авторские уведомления приведены в [NOTICE](NOTICE).
 
 История вкладов — в [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
