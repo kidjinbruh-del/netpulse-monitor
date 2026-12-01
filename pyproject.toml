@@ -4,7 +4,7 @@ version = "2.7.1"
 requires-python = ">=3.12"
 description = "Local network monitoring and IT operations dashboard"
 license = "AGPL-3.0-only"
-license-files = ["LICENSE", "LICENSE-MIT"]
+license-files = ["LICENSE", "NOTICE"]
 
 [project.urls]
 Source = "https://github.com/kidjinbruh-del/netpulse-monitor"
