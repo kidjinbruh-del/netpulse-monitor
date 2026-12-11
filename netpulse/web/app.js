@@ -30,6 +30,8 @@ const Storage = {
 const Auth = {
   get() { return Storage.getItem("np-token") || ""; },
   set(t) { Storage.setItem("np-token", t); },
+  getRefresh() { return Storage.getItem("np-refresh") || ""; },
+  setRefresh(t) { Storage.setItem("np-refresh", t || ""); },
   suffix() { return ""; }, // Credentials belong in headers/cookies, never in URLs.
 };
 
@@ -57,7 +59,10 @@ async function apiError(r, path) {
 }
 async function apiGet(path) {
   const r = await timedFetch("/api/" + path + Auth.suffix(path), { headers: { "X-Auth": Auth.get() } });
-  if (r.status === 401) throw new UnauthorizedError();
+  if (r.status === 401) {
+    if (await tryRefresh()) return apiGet(path);
+    throw new UnauthorizedError();
+  }
   if (!r.ok) throw await apiError(r, path);
   return r.json();
 }
@@ -67,9 +72,28 @@ async function apiPost(path, body = {}) {
     headers: { "Content-Type": "application/json", "X-Auth": Auth.get() },
     body: JSON.stringify(body),
   });
-  if (r.status === 401) throw new UnauthorizedError();
+  if (r.status === 401) {
+    if (await tryRefresh()) return apiPost(path, body);
+    throw new UnauthorizedError();
+  }
   if (!r.ok) throw await apiError(r, path);
   return r.json();
+}
+async function tryRefresh() {
+  const refresh = Auth.getRefresh();
+  if (!refresh) return false;
+  try {
+    const r = await timedFetch("/api/refresh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+    if (!r.ok) return false;
+    const data = await r.json();
+    Auth.set(data.access_token);
+    Auth.setRefresh(data.refresh_token || refresh);
+    return true;
+  } catch (_) { return false; }
 }
 class UnauthorizedError extends Error {}
 
@@ -391,14 +415,17 @@ const UI = {
   },
   async login() {
     const t = $("login-token").value.trim();
-    Auth.set(t);
     try {
-      await apiPost("login", { token: t });   // сервер ставит вечную cookie
+      const result = await apiPost("login", { token: t });
+      // При включённых сессиях сервер выдаёт короткоживущий access-токен.
+      Auth.set(result.access_token || t);
+      Auth.setRefresh(result.refresh_token || "");
       $("login-overlay").classList.add("hidden");
       $("login-error").textContent = "";
       location.reload();
     } catch (e) {
       Auth.set("");
+      Auth.setRefresh("");
       $("login-error").textContent = e instanceof UnauthorizedError ? "Неверный токен" : e.message;
     }
   },

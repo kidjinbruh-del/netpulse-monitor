@@ -14,6 +14,7 @@ import socket
 import time
 import uuid
 import re
+import secrets
 import threading
 import subprocess
 import os
@@ -72,7 +73,9 @@ AUTH_MAX_FAILS = 5
 AUTH_BLOCK_SEC = 600
 # Публичные эндпоинты: не считаются неудачной авторизацией и не блокируются.
 # whoami/meta — SPA проверяет сессию ДО ввода токена; login — сам вход.
-PUBLIC_ENDPOINTS = {"whoami", "meta", "login"}
+PUBLIC_ENDPOINTS = {"whoami", "meta", "login", "refresh", "logout"}
+SESSION_ACCESS_SEC = 30 * 60
+SESSION_REFRESH_SEC = 7 * 24 * 3600
 
 
 def _ip_in_network(ip, network):
@@ -1016,6 +1019,41 @@ class Api:
             result["new_token"] = rotated_token
         return result
 
+    def refresh(self, q):
+        """T2: обмен refresh-токена на новый access-токен."""
+        if not (self.cfg.get('auth') or {}).get('sessions_enabled'):
+            return (403, {"ok": False, "error": "sessions disabled"})
+        body = self._read_body()
+        refresh = str(body.get("refresh_token") or "").strip()
+        if not refresh:
+            return (400, {"ok": False, "error": "missing refresh_token"})
+        db = getattr(self.svc, "db", None)
+        rows = (db.execute(
+            "SELECT user, role, refresh_expires_at FROM auth_sessions "
+            "WHERE refresh_token=?", (refresh,), fetch=True) or []) if db is not None else []
+        now = time.time()
+        if not rows or float(rows[0]["refresh_expires_at"]) <= now:
+            return (401, {"ok": False, "error": "invalid or expired refresh token"})
+        access = secrets.token_urlsafe(32)
+        expires = now + SESSION_ACCESS_SEC
+        db.execute("UPDATE auth_sessions SET token=?, expires_at=? WHERE refresh_token=?",
+                   (access, expires, refresh))
+        return {"ok": True, "access_token": access, "expires_at": expires,
+                "user": rows[0]["user"], "role": rows[0]["role"]}
+
+    def logout(self, q):
+        """T2: отзыв сессии по access и/или refresh токену."""
+        body = self._read_body()
+        access = str(body.get("access_token") or "").strip()
+        refresh = str(body.get("refresh_token") or "").strip()
+        db = getattr(self.svc, "db", None)
+        if db is not None:
+            if access:
+                db.execute("DELETE FROM auth_sessions WHERE token=?", (access,))
+            if refresh:
+                db.execute("DELETE FROM auth_sessions WHERE refresh_token=?", (refresh,))
+        return {"ok": True}
+
     def backup_run(self, q):
         res = self.backup.run_backup_now()
         if res.get("ok"):
@@ -1717,6 +1755,7 @@ ROUTES_GET = {
 }
 ROUTES_POST = {
     'devicemeta': 'device_metadata', 'incidentchange': 'incident_change', 'incidentcreate': 'incident_create',
+    'refresh': 'refresh', 'logout': 'logout',
     'alertmanager': 'alertmanager_receive',
     'devicesave': 'device_save', 'deviceprobe': 'device_probe', 'notificationtest': 'notifications_test',
     "settings": "settings_post",
@@ -1788,6 +1827,18 @@ class Handler(BaseHTTPRequestHandler):
                 if s and hmac.compare_digest(s.encode("utf-8"),
                                              tok.encode("utf-8")):
                     return (name, role)
+        # T2: короткоживущий access-токен из серверной сессии.
+        if (self.api.cfg.get('auth') or {}).get('sessions_enabled'):
+            db = getattr(self.api.svc, 'db', None)
+            if db is not None:
+                for s in supplied:
+                    if not s:
+                        continue
+                    rows = db.execute(
+                        'SELECT user, role, expires_at FROM auth_sessions WHERE token=?',
+                        (s,), fetch=True) or []
+                    if rows and float(rows[0]['expires_at']) > time.time():
+                        return (str(rows[0]['user']), str(rows[0]['role']))
         return None
 
     def _receiver_authed(self):
@@ -2154,12 +2205,14 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         is_login = path == "/api/login"
+        is_refresh = path == "/api/refresh"
+        is_logout = path == "/api/logout"
         is_receiver = path == '/api/alertmanager'
         receiver_authorized = is_receiver and self._receiver_authed()
         if is_receiver and not receiver_authorized:
             self._send_json({'error': 'unauthorized receiver'}, 401)
             return
-        if not is_login:
+        if not is_login and not is_refresh and not is_logout:
             if not receiver_authorized and not self._authed(qs):
                 just_blocked = _auth_fail(ip, path, "POST",
                                           getattr(self.api.svc, 'db', None))
@@ -2235,25 +2288,48 @@ class Handler(BaseHTTPRequestHandler):
             for a in (cfg.get("web_admins") or []):
                 if isinstance(a, dict) and a.get("token"):
                     candidates.append((str(a.get("name") or "?"),
-                                       str(a["token"])))
+                                       str(a["token"]), "admin"))
             if cfg.get("web_token"):
-                candidates.append(("admin", str(cfg["web_token"])))
+                candidates.append(("admin", str(cfg["web_token"]), "admin"))
             for user in (cfg.get('web_users') or []):
                 if isinstance(user, dict) and user.get('token'):
-                    candidates.append((str(user.get('name') or '?'), str(user['token'])))
-            for nm, tok in candidates:
+                    role = str(user.get('role', 'viewer'))
+                    if role not in ('admin', 'operator', 'viewer'):
+                        role = 'viewer'
+                    candidates.append((str(user.get('name') or '?'),
+                                       str(user['token']), role))
+            for nm, tok, role in candidates:
                 if token and hmac.compare_digest(token.encode("utf-8"),
                                                  tok.encode("utf-8")):
+                    db = getattr(self.api.svc, 'db', None)
+                    extra = {}
+                    cookie_token = token
+                    max_age = 315360000
+                    if (cfg.get('auth') or {}).get('sessions_enabled') and db is not None:
+                        access = secrets.token_urlsafe(32)
+                        refresh = secrets.token_urlsafe(32)
+                        issued = time.time()
+                        db.execute(
+                            "INSERT INTO auth_sessions "
+                            "(token, refresh_token, user, role, ip, expires_at, "
+                            "refresh_expires_at, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                            (access, refresh, nm, role, ip,
+                             issued + SESSION_ACCESS_SEC,
+                             issued + SESSION_REFRESH_SEC, issued))
+                        cookie_token = access
+                        max_age = SESSION_ACCESS_SEC
+                        extra = {"access_token": access, "refresh_token": refresh,
+                                 "expires_at": issued + SESSION_ACCESS_SEC}
                     self.send_response(200)
                     self.send_header("Content-Type",
                                      "application/json; charset=utf-8")
                     self.send_header(
                         "Set-Cookie",
-                        f"np_session={token}; HttpOnly; SameSite=Strict; "
-                        f"Max-Age=315360000; Path=/" +
+                        f"np_session={cookie_token}; HttpOnly; SameSite=Strict; "
+                        f"Max-Age={max_age}; Path=/" +
                         ("; Secure" if isinstance(self.connection, ssl.SSLSocket) else ""))
                     self._sec()
-                    payload = json.dumps({"ok": True, "user": nm},
+                    payload = json.dumps({"ok": True, "user": nm, **extra},
                                          ensure_ascii=False).encode("utf-8")
                     self.send_header("Content-Length", str(len(payload)))
                     self.end_headers()

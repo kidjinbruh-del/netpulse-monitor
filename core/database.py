@@ -244,6 +244,14 @@ class DatabaseManager:
                     blocked_until REAL DEFAULT 0
                 )''')
 
+                # T2: короткоживущие серверные сессии за флагом.
+                conn.execute('''CREATE TABLE IF NOT EXISTS auth_sessions (
+                    token TEXT PRIMARY KEY,
+                    refresh_token TEXT,
+                    user TEXT, role TEXT, ip TEXT,
+                    expires_at REAL, refresh_expires_at REAL, created_at REAL
+                )''')
+
                 
                 # Миграция старых схем (добавление колонок) ДО создания индексов,
                 # иначе индексы по новым колонкам упадут на старых таблицах
