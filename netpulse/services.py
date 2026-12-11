@@ -1226,7 +1226,9 @@ class MonitorService:
         fmt = "%Y-%m-%d %H:%M" if hours <= 6 else "%Y-%m-%d %H"
         rows_t = self.db.execute(
             f"""SELECT strftime('{fmt}', timestamp) AS bucket,
-                       AVG(speed) AS kbps, SUM(bytes_in_delta) AS din, SUM(bytes_out_delta) AS dout
+                       AVG(speed) AS kbps, SUM(bytes_in_delta) AS din, SUM(bytes_out_delta) AS dout,
+                       AVG(bytes_in_delta) * 8 / 1000 AS in_kbps,
+                       AVG(bytes_out_delta) * 8 / 1000 AS out_kbps
                 FROM traffic
                 WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', ?)) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', ?)))
                 GROUP BY bucket ORDER BY bucket""",
@@ -1246,6 +1248,8 @@ class MonitorService:
             merged.append({
                 "t": r["bucket"],
                 "kbps": round(r["kbps"] or 0, 1),
+                "in_kbps": round(r["in_kbps"] or 0, 1),
+                "out_kbps": round(r["out_kbps"] or 0, 1),
                 "in_mb": round((r["din"] or 0) / 1048576, 2),
                 "out_mb": round((r["dout"] or 0) / 1048576, 2),
                 "ping": round(p.get("ping") or 0, 1),

@@ -213,23 +213,75 @@ function drawGauge(score, color) {
   ctx.beginPath(); ctx.arc(cx, cy, r, start, start + (end - start) * (score / 100));
   ctx.strokeStyle = color; ctx.stroke();
 }
-function drawHistChart(cvId, seriesList) {
+function fmtAxisValue(v) {
+  if (v >= 1000) return (v / 1000).toFixed(1) + "k";
+  return v >= 10 ? v.toFixed(0) : v.toFixed(1);
+}
+function drawHistChart(cvId, seriesList, opts = {}) {
   const cv = $(cvId); if (!cv) return;
   const { ctx, w, h } = prepCanvas(cv);
   ctx.clearRect(0, 0, w, h);
-  drawGrid(ctx, w, h, 4);
+  const padL = 52, padR = 12, padT = 8, padB = 26;
+  const pw = Math.max(20, w - padL - padR);
+  const ph = Math.max(20, h - padT - padB);
+  const unit = opts.unit || "";
+  const labels = opts.labels || [];
+  const max = Math.max(1, ...seriesList.flatMap(s => s.values.map(v => v ?? 0))) * 1.15;
+  ctx.font = "11px sans-serif";
+  ctx.textAlign = "right";
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (ph / 4) * i;
+    ctx.strokeStyle = cssVar("--border-soft");
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+    ctx.fillStyle = cssVar("--muted");
+    ctx.fillText(fmtAxisValue(max * (1 - i / 4)) + unit, padL - 6, y + 4);
+  }
+  ctx.textAlign = "center";
+  const marks = [...new Set([0, Math.floor(labels.length / 2), labels.length - 1])]
+    .filter(i => i >= 0 && labels[i]);
+  marks.forEach(i => ctx.fillText(String(labels[i]).slice(-5),
+    padL + (labels.length > 1 ? i / (labels.length - 1) * pw : 0), h - 8));
   const colors = ["--cyan", "--violet"];
   seriesList.forEach((s, idx) => {
     if (!s.values.length) return;
-    const step = w / Math.max(s.values.length - 1, 1);
-    const max = Math.max(...s.values, 1) * 1.15;
+    const step = pw / Math.max(s.values.length - 1, 1);
+    const color = s.color || cssVar(colors[idx % colors.length]);
     ctx.beginPath();
     s.values.forEach((v, i) => {
-      const x = i * step, y = h - (v / max) * h * 0.9;
+      const x = padL + i * step;
+      const y = padT + ph - ((v ?? 0) / max) * ph * 0.92;
       i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
     });
-    ctx.strokeStyle = cssVar(colors[idx]); ctx.lineWidth = 2; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = "round"; ctx.stroke();
   });
+  cv._histChart = { series: seriesList, max, padL, padT, pw, ph, labels, unit };
+}
+function bindHistTooltip(cvId, tipId) {
+  const cv = $(cvId), tip = $(tipId);
+  if (!cv || !tip || cv._tipBound) return;
+  cv._tipBound = true;
+  cv.addEventListener("mousemove", (e) => {
+    const c = cv._histChart;
+    if (!c || !c.series.length) return;
+    const r = cv.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const n = Math.max(...c.series.map(s => s.values.length));
+    if (!n) return;
+    const idx = Math.max(0, Math.min(n - 1,
+      Math.round((x - c.padL) / Math.max(1, c.pw) * (n - 1))));
+    const colors = ["--cyan", "--violet"];
+    const rows = c.series.map((s, i) => {
+      const v = s.values[idx];
+      if (v == null) return "";
+      const color = s.color || cssVar(colors[i % colors.length]);
+      return `<div><i class="lg" style="background:${color}"></i>${esc(s.label || "")}: <b>${fmtNum(v)}${c.unit}</b></div>`;
+    }).filter(Boolean).join("");
+    tip.innerHTML = `<div class="muted">${esc(c.labels[idx] || "")}</div>${rows}`;
+    tip.style.display = "block";
+    tip.style.left = Math.max(4, Math.min(cv.clientWidth - 190, x + 12)) + "px";
+    tip.style.top = Math.max(4, e.clientY - r.top - 64) + "px";
+  });
+  cv.addEventListener("mouseleave", () => { tip.style.display = "none"; });
 }
 function sparklineSVG(values, color) {
   const vals = values.filter(v => v != null);
@@ -1094,15 +1146,27 @@ const UI = {
     const hours = $("hist-range").value;
     try {
       const d = await apiGet(`dbhistory?hours=${hours}`);
-      const buckets = d.buckets;
+      const buckets = d.buckets || [];
+      const labels = buckets.map(b => String(b.t || ""));
+      const blue = cssVar("--violet"), green = cssVar("--cyan");
       drawHistChart("chart-hist", [
-        { values: buckets.map(b => b.kbps) },
-        { values: buckets.map(b => b.ping) },
-      ]);
+        { label: "Входящий трафик", values: buckets.map(b => b.in_kbps ?? 0), color: blue },
+        { label: "Исходящий трафик", values: buckets.map(b => b.out_kbps ?? 0), color: green },
+      ], { labels, unit: " Кбит/с" });
       drawHistChart("chart-hist-ping", [
-        { values: buckets.map(b => b.jitter) },
-        { values: buckets.map(b => b.loss) },
-      ]);
+        { label: "Джиттер (мс)", values: buckets.map(b => b.jitter || 0), color: blue },
+        { label: "Потери (%)", values: buckets.map(b => b.loss || 0), color: green },
+      ], { labels, unit: "" });
+      const avg = arr => arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
+      const avgPing = avg(buckets.map(b => b.ping || 0));
+      const loss = avg(buckets.map(b => b.loss || 0));
+      const maxTraffic = Math.max(0, ...buckets.map(b => (b.in_kbps || 0) + (b.out_kbps || 0)));
+      const trafficText = maxTraffic >= 1000
+        ? `${fmtNum(maxTraffic / 1000)} Мбит/с` : `${fmtNum(maxTraffic)} Кбит/с`;
+      $("hist-summary").innerHTML =
+        `Средний пинг: <b>${fmtNum(avgPing)} мс</b> · ` +
+        `Максимальный трафик: <b>${trafficText}</b> · ` +
+        `Потери: <b>${fmtNum(loss)}%</b>`;
     } catch (e) { toast(String(e), true); }
   },
 
@@ -1821,4 +1885,17 @@ const UI = {
 
 window.UI = UI;
 window.MtrActive = false;
-document.addEventListener("DOMContentLoaded", () => UI.init());
+document.addEventListener("DOMContentLoaded", () => {
+  UI.init();
+  bindHistTooltip("chart-hist", "hist-tooltip");
+  bindHistTooltip("chart-hist-ping", "hist-tooltip-ping");
+});
+window.addEventListener("resize", () => {
+  const view = document.querySelector(".view.active");
+  if (view && view.id === "view-history" && !window._histResizeTimer) {
+    window._histResizeTimer = setTimeout(() => {
+      window._histResizeTimer = null;
+      UI.loadHistory();
+    }, 200);
+  }
+});

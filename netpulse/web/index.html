@@ -536,9 +536,22 @@
             <option value="1">1 час</option><option value="6">6 часов</option>
             <option value="24" selected>24 часа</option><option value="168">7 дней</option>
           </select></div>
-        <canvas id="chart-hist" height="220"></canvas>
+        <div class="chart-legend">
+          <span><i class="lg lg-in"></i>Входящий трафик (Кбит/с)</span>
+          <span><i class="lg lg-out"></i>Исходящий трафик (Кбит/с)</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart-hist" height="280"></canvas>
+          <div class="chart-tooltip" id="hist-tooltip"></div>
+        </div>
+        <div class="chart-axis-note">Ось X — время (часы/минуты), ось Y — скорость в Кбит/с</div>
         <div class="card-title mt18">Джиттер и потери</div>
-        <canvas id="chart-hist-ping" height="150"></canvas>
+        <div class="chart-wrap">
+          <canvas id="chart-hist-ping" height="220"></canvas>
+          <div class="chart-tooltip" id="hist-tooltip-ping"></div>
+        </div>
+        <div class="chart-axis-note">Ось X — время, ось Y — джиттер (мс) и потери (%)</div>
+        <div class="hist-summary" id="hist-summary">Средний пинг: — · Максимальный трафик: — · Потери: —</div>
       </div>
     </section>
 

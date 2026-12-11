@@ -272,6 +272,23 @@ def test_db_cleanup_uses_utc_not_only_localtime():
     assert "datetime('now'" in src
 
 
+def test_db_history_exposes_in_out_kbps(tmp_path):
+    """История отдаёт входящий/исходящий трафик в Кбит/с для легенды графика."""
+    from netpulse.services import MonitorService
+
+    db = DatabaseManager(db_path=str(tmp_path / "hist.db"))
+    stamp = DatabaseManager.now_utc().isoformat()
+    db.execute(
+        "INSERT INTO traffic (timestamp, speed, bytes_in_delta, bytes_out_delta, tz_naive) "
+        "VALUES (?,?,?,?,0)", (stamp, 100.0, 125000, 62500))
+    svc = MonitorService.__new__(MonitorService)
+    svc.db = db
+    rows = svc.db_history(1)
+    assert rows and {"in_kbps", "out_kbps"} <= set(rows[0]), rows
+    assert rows[0]["in_kbps"] > rows[0]["out_kbps"] > 0, rows[0]
+    db.close()
+
+
 # ---------- T1b: составной индекс (tz_naive, timestamp) ----------
 
 def test_db_tz_timestamp_indexes_created(tmp_path):
