@@ -21,7 +21,6 @@ import sys
 import re
 import uuid
 from collections import deque, defaultdict
-from datetime import datetime
 
 import psutil
 
@@ -50,7 +49,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 def _now_iso():
-    return datetime.now().isoformat()
+    return DatabaseManager.now_utc().isoformat()
 
 
 def _is_admin():
@@ -373,7 +372,7 @@ class MTREngine:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     ts TEXT NOT NULL, target TEXT NOT NULL,
                     hop INTEGER, ip TEXT, loss_pct REAL, avg_ms REAL)""")
-            now = datetime.now().isoformat()
+            now = DatabaseManager.now_utc().isoformat()
             self.svc.db.execute_many(
                 "INSERT INTO mtr_history (ts, target, hop, ip, loss_pct, avg_ms) "
                 "VALUES (?,?,?,?,?,?)",
@@ -753,11 +752,11 @@ class QuotaManager:
 
         day = self.svc.db.execute(
             """SELECT SUM(bytes_in_delta + bytes_out_delta) AS b FROM traffic
-               WHERE datetime(timestamp )> datetime('now','localtime','start of day')""",
+               ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', 'start of day')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', 'start of day')))""",
             fetch=True)
         month = self.svc.db.execute(
             """SELECT SUM(bytes_in_delta + bytes_out_delta) AS b FROM traffic
-               WHERE datetime(timestamp )> datetime('now','localtime','start of month')""",
+               ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', 'start of month')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', 'start of month')))""",
             fetch=True)
 
         q = self.svc.cfg.get("quota", {})
@@ -1229,17 +1228,17 @@ class MonitorService:
             f"""SELECT strftime('{fmt}', timestamp) AS bucket,
                        AVG(speed) AS kbps, SUM(bytes_in_delta) AS din, SUM(bytes_out_delta) AS dout
                 FROM traffic
-                WHERE datetime(timestamp )> datetime('now','localtime', ?)
+                ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', ?)) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', ?)))
                 GROUP BY bucket ORDER BY bucket""",
-            (f"-{int(hours*60)} minutes",), fetch=True) or []
+            (f"-{int(hours*60)} minutes", f"-{int(hours*60)} minutes"), fetch=True) or []
         rows_p = self.db.execute(
             f"""SELECT strftime('{fmt}', timestamp) AS bucket,
                        AVG(ping_ms) AS ping, AVG(jitter) AS jitter,
                        AVG(loss)*100.0 AS loss
                 FROM pings
-                WHERE datetime(timestamp )> datetime('now','localtime', ?)
+                ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', ?)) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', ?)))
                 GROUP BY bucket ORDER BY bucket""",
-            (f"-{int(hours*60)} minutes",), fetch=True) or []
+            (f"-{int(hours*60)} minutes", f"-{int(hours*60)} minutes"), fetch=True) or []
         pmap = {r["bucket"]: r for r in rows_p}
         merged = []
         for r in rows_t:
@@ -1353,8 +1352,8 @@ class MonitorService:
                 return
             try:
                 written = self.db.execute(
-                    """INSERT INTO alerts (timestamp, alert_type, message, source)
-                       VALUES (?,?,?,?)""",
+                    """INSERT INTO alerts (timestamp, alert_type, message, source, tz_naive)
+                       VALUES (?,?,?,?,0)""",
                     (_now_iso(), alert_type, message, source))
                 if written is None:
                     # БД не записала алерт — не «съедаем» лимит, алерт можно повторить.
@@ -1400,8 +1399,8 @@ class MonitorService:
 
     def _save_pings(self, saves):
         self.db.execute_many(
-            """INSERT INTO pings (timestamp, ping_ms, loss, jitter, target)
-               VALUES (?,?,?,?,?)""",
+            """INSERT INTO pings (timestamp, ping_ms, loss, jitter, target, tz_naive)
+               VALUES (?,?,?,?,?,0)""",
             [(s["timestamp"], s["ping_ms"], s["loss"], s["jitter"], s["target"])
              for s in saves])
 
@@ -1414,8 +1413,8 @@ class MonitorService:
         if down or up:
             self.db.execute(
                 """INSERT INTO traffic
-                   (timestamp, speed, bytes_in, bytes_out, bytes_in_delta, bytes_out_delta)
-                   VALUES (?,?,?,?,?,?)""",
+                   (timestamp, speed, bytes_in, bytes_out, bytes_in_delta, bytes_out_delta, tz_naive)
+                   VALUES (?,?,?,?,?,?,0)""",
                 (_now_iso(), down + up, td, tu, int(down * 1024 * 5), int(up * 1024 * 5)))
 
     def _on_ai_alert(self, data):
@@ -1429,11 +1428,11 @@ class MonitorService:
         traffic = self.db.execute(
             """SELECT timestamp, speed, bytes_in_delta AS bytes_in, bytes_out_delta AS bytes_out
                FROM traffic
-               WHERE speed IS NOT NULL AND datetime(timestamp )> datetime('now','localtime','-3 hours')
+               WHERE speed IS NOT NULL AND ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-3 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-3 hours')))
                ORDER BY timestamp DESC LIMIT 800""", fetch=True) or []
         pings = self.db.execute(
             """SELECT timestamp, ping_ms, jitter FROM pings
-               WHERE ping_ms IS NOT NULL AND datetime(timestamp )> datetime('now','localtime','-3 hours')
+               WHERE ping_ms IS NOT NULL AND ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-3 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-3 hours')))
                ORDER BY timestamp DESC LIMIT 800""", fetch=True) or []
         pmap = {p["timestamp"][:19]: p for p in pings}
         out = []
@@ -1488,13 +1487,14 @@ class MonitorService:
             logger.debug("mtr_history table: %s", e)
         return self.db.execute(
             """SELECT ts, target, hop, ip, loss_pct, avg_ms FROM mtr_history
-               WHERE datetime(ts )> datetime('now','localtime', ? || ' hours')
-               ORDER BY id ASC""", (f"-{hours}",), fetch=True) or []
+               WHERE datetime(ts) > datetime(?)
+               ORDER BY id ASC""",
+             (DatabaseManager.safe_cutoff(hours=hours),), fetch=True) or []
 
     def sla_period(self, days=30):
         """SLA-доступность узлов за период по hosts + WATCH_OFFLINE событиям."""
         days = min(max(int(days), 1), 90)
-        since = f"-{days} days"
+        since = DatabaseManager.safe_cutoff(days=days)
         hosts = self.db.execute(
             """SELECT h.id, h.name, h.ip, h.online, h.first_seen, h.last_seen
                FROM hosts h""", fetch=True) or []
@@ -1503,12 +1503,12 @@ class MonitorService:
             offs = self.db.execute(
                 """SELECT COUNT(*) AS n FROM events
                    WHERE host_id = ? AND kind IN ('OFFLINE','WATCH_OFFLINE')
-                     AND datetime(timestamp )> datetime('now','localtime', ?)""",
+                     AND datetime(timestamp) > datetime(?)""",
                 (h["id"], since), fetch=True) or [{}]
             ons = self.db.execute(
                 """SELECT COUNT(*) AS n FROM events
                    WHERE host_id = ? AND kind = 'ONLINE'
-                     AND datetime(timestamp )> datetime('now','localtime', ?)""",
+                     AND datetime(timestamp) > datetime(?)""",
                 (h["id"], since), fetch=True) or [{}]
             n_off = (offs[0]["n"] if offs else 0) or 0
             n_on = (ons[0]["n"] if ons else 0) or 0
@@ -1580,8 +1580,8 @@ class MonitorService:
                 rows = self.db.execute(
                     """SELECT id, alert_type, message, source, timestamp FROM alerts
                        WHERE acknowledged = 0
-                         AND datetime(timestamp) <= datetime('now','localtime', ? || ' minutes')""",
-                    (f"-{timeout_min}",), fetch=True) or []
+                         AND ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) <= datetime('now', ?)) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) <= datetime('now','localtime', ?)))""",
+                    (f"-{timeout_min}", f"-{timeout_min}"), fetch=True) or []
                 for r in rows:
                     if r["id"] in notified:
                         continue
@@ -1617,7 +1617,7 @@ class MonitorService:
         while not self._stop_event.is_set():
             # авто-отчёт раз в неделю по расписанию
             try:
-                now = datetime.now()
+                now = DatabaseManager.now_utc()
                 wr = self.cfg.get("report", {}).get("weekly", {}) or {}
                 if self._weekly_due(now, wr, last_sent):
                     text = self._weekly_report_text()
@@ -1635,7 +1635,7 @@ class MonitorService:
             self._stop_event.wait(60)
 
     def _weekly_report_text(self):
-        lines = ["NETPULSE — еженедельный отчёт", datetime.now().isoformat(), ""]
+        lines = ["NETPULSE — еженедельный отчёт", DatabaseManager.now_utc().isoformat(), ""]
         hosts = self.db.execute(
             "SELECT name, ip, online, health_score FROM hosts", fetch=True) or []
         lines.append(f"Машин: {len(hosts)}, онлайн: "
@@ -1650,7 +1650,7 @@ class MonitorService:
         lines.append("")
         alerts = self.db.execute(
             "SELECT alert_type, COUNT(*) AS n FROM alerts "
-            "WHERE datetime(timestamp )> datetime('now','localtime','-7 days') "
+            "WHERE ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-7 days')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-7 days'))) "
             "GROUP BY alert_type ORDER BY n DESC LIMIT 10", fetch=True) or []
         if alerts:
             lines.append("Алерты за неделю:")

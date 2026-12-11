@@ -6,6 +6,8 @@
 import logging
 from datetime import datetime
 
+from core import DatabaseManager
+
 logger = logging.getLogger(__name__)
 
 SEVERITY_WEIGHT = {"CRITICAL": 8, "HIGH": 4, "MEDIUM": 2, "LOW": 1}
@@ -13,7 +15,7 @@ WINDOW_DAYS = 90
 
 
 def _now_iso():
-    return datetime.now().isoformat()
+    return DatabaseManager.now_utc().isoformat()
 
 
 class Inventory:
@@ -132,9 +134,9 @@ class Inventory:
                     dup = conn.execute(
                         """SELECT id FROM events
                            WHERE dedup_key = ?
-                             AND datetime(timestamp) > datetime('now','localtime', ? || ' hours')
+                             AND datetime(timestamp) > datetime(?)
                            LIMIT 1""",
-                        (dedup_key, f"-{win}")).fetchone()
+                        (dedup_key, DatabaseManager.safe_cutoff(hours=win))).fetchone()
                     if dup:
                         conn.commit()
                         return {"ok": True, "dedup": True}
@@ -191,11 +193,12 @@ class Inventory:
         for r in rows:
             events = self.svc.db.execute(
                 """SELECT severity,
-                          julianday('now','localtime') - julianday(timestamp) AS age
+                          julianday(?) - julianday(timestamp) AS age
                    FROM events
                    WHERE host_id = ?
-                     AND datetime(timestamp )> datetime('now','localtime','-90 days')""",
-                (r["id"],), fetch=True) or []
+                     AND datetime(timestamp) > datetime(?)""",
+                (DatabaseManager.safe_cutoff(), r["id"],
+                 DatabaseManager.safe_cutoff(days=WINDOW_DAYS)), fetch=True) or []
             penalty = 0.0
             for e in events:
                 w = SEVERITY_WEIGHT.get(e["severity"], 1)
@@ -213,8 +216,10 @@ class Inventory:
             need_snapshot = True
             if last:
                 try:
-                    age_h = ((datetime.now()
-                              - datetime.fromisoformat(last[0]["timestamp"]))
+                    prev = datetime.fromisoformat(last[0]["timestamp"])
+                    if prev.tzinfo is None:
+                        prev = prev.astimezone()  # legacy localtime
+                    age_h = ((DatabaseManager.now_utc() - prev)
                              .total_seconds() / 3600.0)
                     need_snapshot = age_h >= 6
                 except Exception:

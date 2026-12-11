@@ -10,7 +10,7 @@ import os
 import json
 import statistics
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 
 from .utils import safe_kill_process, parse_ping_output, decode_process_output
@@ -148,7 +148,7 @@ class Pinger:
                     
                     with self._io_lock:
                         self._pending_saves.append({
-                            'timestamp': datetime.now().isoformat(),
+                            'timestamp': datetime.now(timezone.utc).isoformat(),
                             'ping_ms': ping_ms if not is_loss else None,
                             'loss': 1 if is_loss else 0,
                             'jitter': self.jitter,
@@ -167,7 +167,7 @@ class Pinger:
                     
                     with self._io_lock:
                         self._pending_saves.append({
-                            'timestamp': datetime.now().isoformat(),
+                            'timestamp': datetime.now(timezone.utc).isoformat(),
                             'ping_ms': None,
                             'loss': 1,
                             'jitter': self.jitter,

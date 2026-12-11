@@ -22,13 +22,12 @@ from pathlib import Path
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from datetime import datetime
 from urllib.request import urlopen, Request
 from urllib.parse import urlparse, parse_qs, unquote
 
 import psutil
 
-from core import Tracer, SecurityScanner
+from core import Tracer, SecurityScanner, DatabaseManager
 from core.utils import decode_process_output
 
 from . import __version__
@@ -127,7 +126,7 @@ def platform_report_text(svc, days=30):
     """Текстовый отчёт отдела для начальства (журнал + парк + бэкапы)."""
     lines = [
         "=" * 56,
-        f"ОТЧЁТ ОТДЕЛА ИТ  ({datetime.now():%Y-%m-%d %H:%M}, период {days} дн)",
+        f"ОТЧЁТ ОТДЕЛА ИТ  ({DatabaseManager.now_utc():%Y-%m-%d %H:%M}, период {days} дн)",
         "=" * 56,
         "",
     ]
@@ -166,8 +165,9 @@ def platform_report_text(svc, days=30):
             """SELECT timestamp, severity, COALESCE(h.name,''), text
                FROM events e LEFT JOIN hosts h ON h.id = e.host_id
                WHERE severity IN ('CRITICAL','HIGH')
-                 AND datetime(timestamp )> datetime('now','localtime', ? || ' days')
-               ORDER BY e.id DESC LIMIT 15""", (f"-{days}",), fetch=True) or []
+                 AND datetime(timestamp) > datetime(?)
+               ORDER BY e.id DESC LIMIT 15""",
+            (DatabaseManager.safe_cutoff(days=days),), fetch=True) or []
         if evs:
             lines += ["", f"Критичные события за {days} дн:"]
             for e in evs:
@@ -367,10 +367,10 @@ class BackupManager:
         bc = self.cfg.get("backup", {})
         if not (bc.get("enabled") and bc.get("time")):
             return
-        now = datetime.now().strftime("%H:%M")
+        now = DatabaseManager.now_utc().strftime("%H:%M")
         stamp_file = os.path.join(bc.get("dir", "C:\\Backups"), ".last_auto_run")
         target_time = bc["time"]
-        today_stamp = datetime.now().strftime("%Y%m%d")
+        today_stamp = DatabaseManager.now_utc().strftime("%Y%m%d")
         try:
             if now >= target_time and (not os.path.exists(stamp_file)
                                        or open(stamp_file).read().strip() != today_stamp):
@@ -614,9 +614,9 @@ class Api:
             return (400, {"error": "некорректный адрес"})
         result = self.tracer.trace(target, max_hops=max_hops)
         self.svc.db.execute(
-            """INSERT INTO traces (timestamp, target, hops, avg_ms)
-               VALUES (?,?,?,?)""",
-            (datetime.now().isoformat(), target, result.get("total_hops", 0),
+            """INSERT INTO traces (timestamp, target, hops, avg_ms, tz_naive)
+               VALUES (?,?,?,?,0)""",
+            (DatabaseManager.now_utc().isoformat(), target, result.get("total_hops", 0),
              result.get("avg_ms", 999)))
         return result
 
@@ -678,7 +678,7 @@ class Api:
         self.svc.db.execute(
             """INSERT INTO speedtest_log (timestamp, mbps, direction, bytes)
                VALUES (?,?,?,?)""",
-            (datetime.now().isoformat(), round(mbps, 2), "down", received))
+            (DatabaseManager.now_utc().isoformat(), round(mbps, 2), "down", received))
         return {"bytes": received, "seconds": round(elapsed, 2), "mbps": round(mbps, 2)}
 
     def speedtest_upload(self, q):
@@ -703,7 +703,7 @@ class Api:
         self.svc.db.execute(
             """INSERT INTO speedtest_log (timestamp, mbps, direction, bytes)
                VALUES (?,?,?,?)""",
-            (datetime.now().isoformat(), round(mbps, 2), "up", sent))
+            (DatabaseManager.now_utc().isoformat(), round(mbps, 2), "up", sent))
         return {"bytes": sent, "seconds": round(elapsed, 2),
                 "mbps": round(mbps, 2), "note": "оценочно при успешных ответах"}
 
@@ -983,14 +983,14 @@ class Api:
         try:
             agg = self.svc.db.execute(
                 """SELECT COUNT(*) AS samples, AVG(speed) AS avg_kbps, MAX(speed) AS max_kbps
-                   FROM traffic WHERE datetime(timestamp )> datetime('now','localtime','-24 hours')""",
+                   FROM traffic WHERE ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-24 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-24 hours')))""",
                 fetch=True) or [{}]
         except Exception:
             agg = [{}]
         try:
             ping = self.svc.db.execute(
                 """SELECT AVG(ping_ms) AS avg_ping, AVG(loss)*100 AS loss
-                   FROM pings WHERE datetime(timestamp )> datetime('now','localtime','-24 hours')""",
+                   FROM pings WHERE ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-24 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-24 hours')))""",
                 fetch=True) or [{}]
         except Exception:
             ping = [{}]
@@ -1003,7 +1003,7 @@ class Api:
         except Exception:
             recent = []
         return {
-            "generated": datetime.now().isoformat(),
+            "generated": DatabaseManager.now_utc().isoformat(),
             "app": f"NetPulse {__version__}",
             "live": snap,
             "quota": quota,
@@ -2251,7 +2251,7 @@ class Handler(BaseHTTPRequestHandler):
                 """INSERT INTO audit_log
                    (timestamp, user, ip, action, status, details)
                    VALUES (?,?,?,?,?,?)""",
-                (datetime.now().isoformat(), self.api._cached_actor, ip, name,
+                (DatabaseManager.now_utc().isoformat(), self.api._cached_actor, ip, name,
                  status_code, details))
         except Exception:
             pass

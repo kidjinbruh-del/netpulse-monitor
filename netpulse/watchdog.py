@@ -16,6 +16,7 @@ import sys
 import threading
 from datetime import datetime
 
+from core import DatabaseManager
 from core.utils import decode_process_output
 
 logger = logging.getLogger(__name__)
@@ -46,7 +47,7 @@ PS_COLLECT = (
 
 
 def _now_iso():
-    return datetime.now().isoformat()
+    return DatabaseManager.now_utc().isoformat()
 
 
 class ParkWatchdog:
@@ -130,7 +131,7 @@ class ParkWatchdog:
         if ram is not None and float(ram) < float(cfg["ram_free_mb"]):
             found.append(("ram", "HIGH",
                           f"Мало памяти: свободно {ram} MB",
-                          f"{host}:ram:{datetime.now():%Y%m%d%H}", 2))
+                          f"{host}:ram:{DatabaseManager.now_utc():%Y%m%d%H}", 2))
 
         watch_ids = set(int(x) for x in (cfg["event_ids"] or []))
         seen_ids = set()
@@ -146,7 +147,7 @@ class ParkWatchdog:
             sev = "HIGH" if eid in (41, 6008) else "MEDIUM"
             found.append(("eventlog", sev,
                           f"Event ID {eid}: {text}",
-                          f"{host}:ev:{eid}:{datetime.now():%Y%m%d}", 20))
+                          f"{host}:ev:{eid}:{DatabaseManager.now_utc():%Y%m%d}", 20))
 
         for s in (data.get("smart") or []):
             reason = str(s.get("reason") or "").strip()[:100]
@@ -218,7 +219,7 @@ class ParkWatchdog:
                         hid, "offline", "HIGH", "watchdog",
                         f"Машина недоступна {streak} опросов подряд "
                         f"({str(e)[:80]})",
-                        dedup_key=f"{host}:offline:{datetime.now():%Y%m%d}",
+                        dedup_key=f"{host}:offline:{DatabaseManager.now_utc():%Y%m%d}",
                         dedup_hours=6)
             return
 
@@ -230,7 +231,7 @@ class ParkWatchdog:
         if self._fail_streak.get(host, 0) > 0:
             inv.note_event(hid, "online", "LOW", "watchdog",
                            "Снова в сети", dedup_key=f"{host}:online:"
-                           f"{datetime.now():%Y%m%d}", dedup_hours=6)
+                           f"{DatabaseManager.now_utc():%Y%m%d}", dedup_hours=6)
         self._fail_streak[host] = 0
         problems = self._apply_rules(host, hid, data) if hid else 0
         if hid:
@@ -294,7 +295,8 @@ class ParkWatchdog:
         try:
             self.svc.db.execute(
                 """DELETE FROM disk_history
-                   WHERE datetime(timestamp )< datetime('now','localtime','-180 days')""")
+                   WHERE datetime(timestamp) < datetime(?)""",
+                (DatabaseManager.safe_cutoff(days=180),))
             self.svc.customchecks.run_all()
             self.svc.inventory.recompute_health()
         except Exception as e:
@@ -310,9 +312,9 @@ class ParkWatchdog:
                        WHERE x.host_id = dh.host_id AND x.drive = dh.drive
                        ORDER BY id DESC LIMIT 1) AS free_now
                FROM disk_history dh JOIN hosts h ON h.id = dh.host_id
-               WHERE datetime(dh.timestamp )> datetime('now','localtime', ? || ' days')
+               WHERE datetime(dh.timestamp) > datetime(?)
                GROUP BY dh.host_id, dh.drive""",
-            (f"-{max(7, int(window_days))}",), fetch=True) or []
+            (DatabaseManager.safe_cutoff(days=max(7, int(window_days))),), fetch=True) or []
 
         out = []
         for r in rows:

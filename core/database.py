@@ -8,20 +8,48 @@ import threading
 import time
 import logging
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
 DB_PATH = "network_stats.db"
 SCHEMA_VERSION = 3
+TZ_NAIVE_DEFAULT = 1  # 1 = legacy localtime, 0 = UTC
 
 class DatabaseManager:
     """Потокобезопасный менеджер БД с пулом соединений
     
-    Все временные фильтры используют localtime: приложение пишет
-    локальные timestamps (datetime.now()), а datetime('now') в SQLite - UTC.
+    Новые записи пишутся в UTC через now_utc() и помечаются tz_naive = 0.
+    Записи, созданные до миграции, остаются в localtime и помечаются
+    tz_naive = 1; фильтры учитывают обе категории.
     """
     
+    @staticmethod
+    def now_utc():
+        """Текущее время в UTC (timezone-aware)."""
+        return datetime.now(timezone.utc)
+
+    @staticmethod
+    def time_window(column, window, op='>'):
+        """SQL-фильтр по времени с учётом tz_naive.
+
+        window — модификатор SQLite ('-3 hours') или выражение с ? (напр.
+        "? || ' hours'"). Второй случай требует ДВА параметра в запросе.
+        """
+        legacy = f"COALESCE(tz_naive, {TZ_NAIVE_DEFAULT})"
+        return (
+            f"(({legacy} = 0 AND {column} {op} datetime('now', {window})) "
+            f"OR ({legacy} = 1 AND {column} {op} datetime('now','localtime', {window})))"
+        )
+
+    @staticmethod
+    def safe_cutoff(**delta):
+        """Граница окна для таблиц без tz_naive: покрывает UTC и localtime."""
+        utc = DatabaseManager.now_utc() - timedelta(**delta)
+        local = datetime.now().astimezone() - timedelta(**delta)
+        # min() сравнивает абсолютные моменты; обе даты обязаны быть aware.
+        return min(utc, local).replace(tzinfo=None).isoformat()
+
     ALLOWED_TABLES = {'traffic', 'pings', 'traces', 'alerts', 'security_log', 'ai_predictions'}
     
     def __init__(self, db_path=DB_PATH, pool_size=3):
@@ -267,7 +295,16 @@ class DatabaseManager:
             columns = [row[1] for row in cursor.fetchall()]
             if 'resolved' not in columns:
                 conn.execute("ALTER TABLE security_log ADD COLUMN resolved INTEGER DEFAULT 0")
-            
+
+            # UTC-миграция: старые записи помечаются tz_naive = 1 (localtime),
+            # новые записи помечаются явно tz_naive = 0 (UTC).
+            for table in self.ALLOWED_TABLES:
+                cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+                if 'tz_naive' not in cols:
+                    conn.execute(
+                        f"ALTER TABLE {table} ADD COLUMN tz_naive "
+                        f"INTEGER NOT NULL DEFAULT {TZ_NAIVE_DEFAULT}")
+
             conn.commit()
         except Exception as e:
             logger.warning(f"Ошибка миграции таблиц: {e}")
@@ -346,10 +383,16 @@ class DatabaseManager:
             with self.connection() as conn:
                 deleted_total = 0
                 for table in self.ALLOWED_TABLES:
-                    cursor = conn.execute(
-                        f"DELETE FROM {table} WHERE datetime(timestamp )< datetime('now', 'localtime', ? || ' days')",
-                        (f"-{days}",)
-                    )
+                    cols = [row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+                    if 'tz_naive' in cols:
+                        cursor = conn.execute(
+                            f"DELETE FROM {table} WHERE "
+                            + self.time_window('datetime(timestamp)', "? || ' days'", '<'),
+                            (f"-{days}", f"-{days}"))
+                    else:
+                        cursor = conn.execute(
+                            f"DELETE FROM {table} WHERE datetime(timestamp) < "
+                            "datetime('now','localtime', ? || ' days')", (f"-{days}",))
                     deleted_total += cursor.rowcount
                 
                 if deleted_total > 0:

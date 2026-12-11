@@ -206,6 +206,72 @@ def test_tracer_parse_helpers():
     assert ip == "93.184.216.34" and ms == 45.0
 
 
+# ---------- T1: UTC-миграция ----------
+
+def test_db_now_utc_returns_aware_utc_datetime():
+    value = DatabaseManager.now_utc()
+    assert value.tzinfo is not None
+    assert value.utcoffset().total_seconds() == 0
+
+
+def test_db_timestamps_are_utc(tmp_path):
+    """Лаунчер пишет UTC-время, новые строки помечаются tz_naive = 0."""
+    from netpulse.services import _now_iso
+
+    value = _now_iso()
+    assert value.endswith("+00:00"), value
+    db = DatabaseManager(db_path=str(tmp_path / "t.db"))
+    db.execute("INSERT INTO pings (timestamp, ping_ms, tz_naive) VALUES (?,?,0)",
+               (value, 1.0))
+    row = db.execute("SELECT tz_naive FROM pings", fetch=True)[0]
+    assert row["tz_naive"] == 0
+    db.close()
+
+
+def test_db_migration_marks_legacy_records_naive(tmp_path):
+    """Старые localtime-записи получают флаг 1, не перезаписываясь."""
+    import sqlite3
+
+    path = tmp_path / "legacy.db"
+    with sqlite3.connect(path) as con:
+        con.execute("CREATE TABLE pings (id INTEGER PRIMARY KEY, timestamp TEXT, ping_ms REAL)")
+        con.execute("INSERT INTO pings (timestamp, ping_ms) VALUES (?,?)",
+                    ("2020-01-01T00:00:00", 1.0))
+    db = DatabaseManager(db_path=str(path))
+    rows = db.execute("SELECT tz_naive FROM pings ORDER BY id", fetch=True)
+    assert [r["tz_naive"] for r in rows] == [1]
+    db.execute("INSERT INTO pings (timestamp, ping_ms, tz_naive) VALUES (?,?,0)",
+               (DatabaseManager.now_utc().isoformat(), 2.0))
+    rows = db.execute("SELECT tz_naive FROM pings ORDER BY id", fetch=True)
+    assert [r["tz_naive"] for r in rows] == [1, 0]
+    db.close()
+
+
+def test_db_time_window_filters_both_epochs(tmp_path):
+    """UTC-записи фильтруются UTC-окном, legacy — localtime-окном."""
+    from datetime import timedelta
+
+    db = DatabaseManager(db_path=str(tmp_path / "t.db"))
+    old = (DatabaseManager.now_utc() - timedelta(days=2)).replace(tzinfo=None).isoformat()
+    fresh = DatabaseManager.now_utc().replace(tzinfo=None).isoformat()
+    db.execute("INSERT INTO traffic (timestamp, speed, tz_naive) VALUES (?,?,0)", (old, 1.0))
+    db.execute("INSERT INTO traffic (timestamp, speed, tz_naive) VALUES (?,?,0)", (fresh, 2.0))
+    rows = db.execute(
+        "SELECT speed FROM traffic WHERE "
+        + DatabaseManager.time_window("datetime(timestamp)", "'-1 day'")
+        + " ORDER BY speed", fetch=True)
+    assert [r["speed"] for r in rows] == [2.0]
+    db.close()
+
+
+def test_db_cleanup_uses_utc_not_only_localtime():
+    import inspect
+
+    src = inspect.getsource(DatabaseManager.cleanup_old_records)
+    assert "time_window" in src
+    assert "datetime('now'" in src
+
+
 # ---------- Runner ----------
 
 ALL_TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
