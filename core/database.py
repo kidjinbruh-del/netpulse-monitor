@@ -237,6 +237,13 @@ class DatabaseManager:
                     last_ok TEXT, ok INTEGER DEFAULT 0
                 )''')
 
+                # T3: блокировки брутфорса переживают перезапуск процесса.
+                conn.execute('''CREATE TABLE IF NOT EXISTS auth_blocks (
+                    ip TEXT PRIMARY KEY,
+                    fails INTEGER DEFAULT 0,
+                    blocked_until REAL DEFAULT 0
+                )''')
+
                 
                 # Миграция старых схем (добавление колонок) ДО создания индексов,
                 # иначе индексы по новым колонкам упадут на старых таблицах

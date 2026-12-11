@@ -91,8 +91,41 @@ def _allowlist_denied(ip, cfg):
     return True
 
 
-def _auth_fail(ip, path="", method=""):
+def _auth_db(db):
+    """Доступ к БД для блокировок; None, если нет рабочего DatabaseManager."""
+    return db if db is not None and not getattr(db, "_closed", False) else None
+
+
+def _auth_fail(ip, path="", method="", db=None):
     now = time.time()
+    store = _auth_db(db)
+    if store is not None:
+        try:
+            with store.connection() as conn:
+                row = conn.execute(
+                    "SELECT fails, blocked_until FROM auth_blocks WHERE ip=?", (ip,)).fetchone()
+                fails, until = (int(row[0] or 0), float(row[1] or 0)) if row else (0, 0.0)
+                if until and now < until:
+                    return int(until - now)
+                if until and now >= until:  # окно истекло — начинаем заново
+                    fails = 0
+                fails += 1
+                blocked_until = now + AUTH_BLOCK_SEC if fails >= AUTH_MAX_FAILS else 0.0
+                conn.execute(
+                    "INSERT INTO auth_blocks (ip, fails, blocked_until) VALUES (?,?,?) "
+                    "ON CONFLICT(ip) DO UPDATE SET "
+                    "fails=excluded.fails, blocked_until=excluded.blocked_until",
+                    (ip, fails, blocked_until))
+                conn.commit()
+            logger.warning(f"[AUTH] fail #{fails}/{AUTH_MAX_FAILS} ip={ip} {method} "
+                           f"{urlparse(path).path} (persistent)")
+            if blocked_until:
+                logger.warning(f"[AUTH] BLOCKED ip={ip} for {AUTH_BLOCK_SEC}s (persistent)")
+            return bool(blocked_until)
+        except Exception as e:
+            logger.warning("[AUTH] persistent block storage unavailable, using memory: %s", e)
+
+    # Fallback для юнит-тестов и ситуаций без БД.
     cnt, t0 = AUTH_FAILS.get(ip, [0, now])
     if now - t0 > AUTH_BLOCK_SEC:
         cnt, t0 = 0, now
@@ -107,7 +140,23 @@ def _auth_fail(ip, path="", method=""):
     return False
 
 
-def _auth_blocked(ip):
+def _auth_blocked(ip, db=None):
+    store = _auth_db(db)
+    if store is not None:
+        try:
+            rows = store.execute(
+                "SELECT blocked_until FROM auth_blocks WHERE ip=?", (ip,), fetch=True)
+            if rows is None:  # DatabaseManager вернул None при SQL-ошибке
+                raise RuntimeError("auth_blocks table unavailable")
+            if rows:
+                until = float(rows[0].get("blocked_until") or 0)
+                if until > time.time():
+                    return int(until - time.time())
+                store.execute("DELETE FROM auth_blocks WHERE ip=?", (ip,))
+            return 0
+        except Exception as e:
+            logger.warning("[AUTH] persistent block lookup failed, using memory: %s", e)
+
     until = AUTH_BLOCK.get(ip)
     if until and time.time() < until:
         return int(until - time.time())
@@ -116,10 +165,28 @@ def _auth_blocked(ip):
     return 0
 
 
-def reset_auth_state():
+def _auth_clear(ip, db=None):
+    """Успешный вход/сброс: удалить и persistent, и memory состояние."""
+    store = _auth_db(db)
+    if store is not None:
+        try:
+            store.execute("DELETE FROM auth_blocks WHERE ip=?", (ip,))
+        except Exception as e:
+            logger.warning("[AUTH] persistent block clear failed: %s", e)
+    AUTH_FAILS.pop(ip, None)
+    AUTH_BLOCK.pop(ip, None)
+
+
+def reset_auth_state(db=None):
     """Для тестов: очистить счётчики неудач и блокировки."""
     AUTH_FAILS.clear()
     AUTH_BLOCK.clear()
+    store = _auth_db(db)
+    if store is not None:
+        try:
+            store.execute("DELETE FROM auth_blocks")
+        except Exception as e:
+            logger.warning("[AUTH] persistent auth reset failed: %s", e)
 
 
 def platform_report_text(svc, days=30):
@@ -1870,7 +1937,7 @@ class Handler(BaseHTTPRequestHandler):
             ready = health_report(self.api.svc)['status'] == 'ok' if path == '/readyz' else True
             self._send_json({'status': 'ok' if ready else 'degraded'}, 200 if ready else 503)
             return
-        wait = _auth_blocked(ip)
+        wait = _auth_blocked(ip, getattr(self.api.svc, 'db', None))
         if wait:
             self._send_json(
                 {"error": f"слишком много неудачных попыток, подождите {wait} c"},
@@ -1882,7 +1949,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = path[len("/api/"):] if path.startswith("/api/") else ""
                 if name not in PUBLIC_ENDPOINTS:
                     if self.headers.get('X-Auth'):
-                        _auth_fail(ip, path, 'GET')
+                        _auth_fail(ip, path, 'GET', getattr(self.api.svc, 'db', None))
                     # GET без токена: 401 + alert, НО без накопления блока —
                     # SPA до входа легитимно делает пачку polling-запросов,
                     # иначе собственный фронт блокирует loopback (self-DoS).
@@ -2074,7 +2141,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"error": "forbidden: IP вне разрешённых сетей"},
                             403)
             return
-        wait = _auth_blocked(ip)
+        wait = _auth_blocked(ip, getattr(self.api.svc, 'db', None))
         if wait:
             self._send_json(
                 {"error": f"слишком много неудачных попыток, подождите {wait} c"},
@@ -2089,7 +2156,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not is_login:
             if not receiver_authorized and not self._authed(qs):
-                just_blocked = _auth_fail(ip, path, "POST")
+                just_blocked = _auth_fail(ip, path, "POST",
+                                          getattr(self.api.svc, 'db', None))
                 try:
                     self.api.svc.push_alert(
                         "AUTH_FAIL",
@@ -2186,12 +2254,12 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     self.wfile.write(payload)
                     # успешный вход сбрасывает счётчик неудач для этого IP
-                    AUTH_FAILS.pop(ip, None)
-                    AUTH_BLOCK.pop(ip, None)
+                    _auth_clear(ip, getattr(self.api.svc, 'db', None))
                     return
             self._send_json({"ok": False, "error": "неверный токен"}, 401)
             # защита от брутфорса логина
-            just_blocked = _auth_fail(ip, path, "LOGIN")
+            just_blocked = _auth_fail(ip, path, "LOGIN",
+                                      getattr(self.api.svc, 'db', None))
             try:
                 self.api.svc.push_alert(
                     "AUTH_FAIL",
