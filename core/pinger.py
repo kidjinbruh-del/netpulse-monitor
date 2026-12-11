@@ -17,6 +17,14 @@ from .utils import safe_kill_process, parse_ping_output, decode_process_output
 
 logger = logging.getLogger(__name__)
 
+
+def _age_seconds(iso_timestamp):
+    """Возраст метки времени; старые naive-метки считаем UTC."""
+    value = datetime.fromisoformat(iso_timestamp)
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - value).total_seconds()
+
 class Pinger:
     def __init__(self, target="8.8.8.8", alert_thresholds=None, alert_callback=None):
         self.target = target
@@ -61,8 +69,7 @@ class Pinger:
                 with open('emergency_ping_dump.json', 'r') as f:
                     dump = json.load(f)
                 
-                dump_time = datetime.fromisoformat(dump.get('timestamp', '2000-01-01'))
-                if (datetime.now() - dump_time).total_seconds() < 3600:
+                if _age_seconds(dump.get('timestamp', '2000-01-01')) < 3600:
                     logger.info("Восстановлены данные после аварийного завершения")
                     self._pending_saves = dump.get('ping_buffer', [])
                     self._flush_saves()
@@ -91,8 +98,7 @@ class Pinger:
                     self._last_save_time = current_time
                 
                 if self._pending_saves and self._pending_saves[-1].get('timestamp'):
-                    last_time = datetime.fromisoformat(self._pending_saves[-1]['timestamp'])
-                    if (datetime.now() - last_time).total_seconds() > 60:
+                    if _age_seconds(self._pending_saves[-1]['timestamp']) > 60:
                         self._flush_saves()
                         logger.info("Буфер пингов сброшен по таймауту")
                 

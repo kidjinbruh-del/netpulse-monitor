@@ -289,6 +289,15 @@ def test_db_history_exposes_in_out_kbps(tmp_path):
     db.close()
 
 
+def test_pinger_age_seconds_handles_aware_and_naive():
+    """Регрессия: UTC-метки пингера нельзя вычитать из naive datetime.now()."""
+    from core.pinger import _age_seconds
+
+    aware = DatabaseManager.now_utc().isoformat()
+    assert _age_seconds(aware) < 2
+    assert _age_seconds("2000-01-01T00:00:00") > 100000000
+
+
 # ---------- T1b: составной индекс (tz_naive, timestamp) ----------
 
 def test_db_tz_timestamp_indexes_created(tmp_path):
