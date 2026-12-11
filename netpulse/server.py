@@ -58,7 +58,12 @@ SAFE_TARGET = re.compile(r"^[A-Za-z0-9._\-]{1,253}$")
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
 # Ключи конфига, которые нельзя менять через API (только правкой config.json)
-PROTECTED_SETTINGS = {"web_auth_enabled", "mikrotik", "metrics", "alertmanager"}
+PROTECTED_SETTINGS = {
+    "web_auth_enabled", "mikrotik", "metrics", "alertmanager",
+    # T4: учётные данные не должны перезаписываться через /api/settings.
+    # Ротация master-токена выполняется явно через _regen_token в settings_post.
+    "web_token", "web_admins", "web_users",
+}
 
 # ---------- защита от брутфорса токена ----------
 AUTH_FAILS = {}   # ip -> [count, window_start]

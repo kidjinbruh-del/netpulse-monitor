@@ -43,6 +43,27 @@ def test_body_length_is_bounded(length, code):
             urllib.request.urlopen(req, timeout=5)
         assert error.value.code == code
 
+def test_settings_cannot_overwrite_protected_credentials():
+    from netpulse.server import PROTECTED_SETTINGS
+
+    assert {
+        'web_auth_enabled', 'web_token', 'web_admins', 'web_users',
+        'mikrotik', 'metrics', 'alertmanager',
+    } <= PROTECTED_SETTINGS
+
+
+def test_settings_post_keeps_original_admin_token():
+    with server({'web_auth_enabled': True, 'web_token': 'admin-original'}) as (_, base):
+        code, body = _post(base + '/api/settings', {
+            'web_token': 'hacked',
+            'web_admins': [{'name': 'hacked', 'token': 'hacked'}],
+            'web_users': [{'name': 'hacked', 'token': 'hacked', 'role': 'viewer'}],
+        }, {'X-Auth': 'admin-original'})
+        assert code == 200, body
+        assert _get(base + '/api/state', {'X-Auth': 'admin-original'})[0] == 200
+        assert _get(base + '/api/state', {'X-Auth': 'hacked'})[0] == 401
+
+
 def test_viewer_can_login_but_cannot_write():
     with server({'web_auth_enabled':True, 'web_users':[{'name':'Observer','token':'viewer-test','role':'viewer'}]}) as (_,base):
         code, body = _post(base+'/api/login', {'token':'viewer-test'})
