@@ -752,11 +752,11 @@ class QuotaManager:
 
         day = self.svc.db.execute(
             """SELECT SUM(bytes_in_delta + bytes_out_delta) AS b FROM traffic
-               ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', 'start of day')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', 'start of day')))""",
+               WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', 'start of day')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', 'start of day')))""",
             fetch=True)
         month = self.svc.db.execute(
             """SELECT SUM(bytes_in_delta + bytes_out_delta) AS b FROM traffic
-               ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', 'start of month')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', 'start of month')))""",
+               WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', 'start of month')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', 'start of month')))""",
             fetch=True)
 
         q = self.svc.cfg.get("quota", {})
@@ -1228,7 +1228,7 @@ class MonitorService:
             f"""SELECT strftime('{fmt}', timestamp) AS bucket,
                        AVG(speed) AS kbps, SUM(bytes_in_delta) AS din, SUM(bytes_out_delta) AS dout
                 FROM traffic
-                ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', ?)) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', ?)))
+                WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', ?)) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', ?)))
                 GROUP BY bucket ORDER BY bucket""",
             (f"-{int(hours*60)} minutes", f"-{int(hours*60)} minutes"), fetch=True) or []
         rows_p = self.db.execute(
@@ -1236,7 +1236,7 @@ class MonitorService:
                        AVG(ping_ms) AS ping, AVG(jitter) AS jitter,
                        AVG(loss)*100.0 AS loss
                 FROM pings
-                ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', ?)) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', ?)))
+                WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', ?)) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', ?)))
                 GROUP BY bucket ORDER BY bucket""",
             (f"-{int(hours*60)} minutes", f"-{int(hours*60)} minutes"), fetch=True) or []
         pmap = {r["bucket"]: r for r in rows_p}
@@ -1428,11 +1428,11 @@ class MonitorService:
         traffic = self.db.execute(
             """SELECT timestamp, speed, bytes_in_delta AS bytes_in, bytes_out_delta AS bytes_out
                FROM traffic
-               WHERE speed IS NOT NULL AND ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-3 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-3 hours')))
+               WHERE speed IS NOT NULL AND ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', '-3 hours')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', '-3 hours')))
                ORDER BY timestamp DESC LIMIT 800""", fetch=True) or []
         pings = self.db.execute(
             """SELECT timestamp, ping_ms, jitter FROM pings
-               WHERE ping_ms IS NOT NULL AND ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-3 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-3 hours')))
+               WHERE ping_ms IS NOT NULL AND ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', '-3 hours')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', '-3 hours')))
                ORDER BY timestamp DESC LIMIT 800""", fetch=True) or []
         pmap = {p["timestamp"][:19]: p for p in pings}
         out = []
@@ -1580,7 +1580,7 @@ class MonitorService:
                 rows = self.db.execute(
                     """SELECT id, alert_type, message, source, timestamp FROM alerts
                        WHERE acknowledged = 0
-                         AND ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) <= datetime('now', ?)) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) <= datetime('now','localtime', ?)))""",
+                         AND ((tz_naive = 0 AND timestamp <= strftime('%Y-%m-%dT%H:%M:%S','now', ?)) OR (tz_naive = 1 AND timestamp <= strftime('%Y-%m-%dT%H:%M:%S','now','localtime', ?)))""",
                     (f"-{timeout_min}", f"-{timeout_min}"), fetch=True) or []
                 for r in rows:
                     if r["id"] in notified:
@@ -1650,7 +1650,7 @@ class MonitorService:
         lines.append("")
         alerts = self.db.execute(
             "SELECT alert_type, COUNT(*) AS n FROM alerts "
-            "WHERE ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-7 days')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-7 days'))) "
+            "WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', '-7 days')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', '-7 days'))) "
             "GROUP BY alert_type ORDER BY n DESC LIMIT 10", fetch=True) or []
         if alerts:
             lines.append("Алерты за неделю:")

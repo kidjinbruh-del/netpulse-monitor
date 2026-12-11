@@ -36,10 +36,12 @@ class DatabaseManager:
         window — модификатор SQLite ('-3 hours') или выражение с ? (напр.
         "? || ' hours'"). Второй случай требует ДВА параметра в запросе.
         """
-        legacy = f"COALESCE(tz_naive, {TZ_NAIVE_DEFAULT})"
+        # equality по tz_naive первым, range по timestamp — индекс (tz_naive, timestamp).
         return (
-            f"(({legacy} = 0 AND {column} {op} datetime('now', {window})) "
-            f"OR ({legacy} = 1 AND {column} {op} datetime('now','localtime', {window})))"
+            f"((tz_naive = 0 AND {column} {op} "
+            f"strftime('%Y-%m-%dT%H:%M:%S','now', {window})) "
+            f"OR (tz_naive = 1 AND {column} {op} "
+            f"strftime('%Y-%m-%dT%H:%M:%S','now','localtime', {window})))"
         )
 
     @staticmethod
@@ -246,6 +248,11 @@ class DatabaseManager:
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(timestamp)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_pings_target ON pings(target)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_predictions_ts ON ai_predictions(timestamp)")
+                # T1: составные индексы для фильтров (tz_naive = 0/1 AND timestamp > ?).
+                for table in self.ALLOWED_TABLES:
+                    conn.execute(
+                        f"CREATE INDEX IF NOT EXISTS idx_{table}_tz_ts "
+                        f"ON {table}(tz_naive, timestamp)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_events_ts ON events(timestamp)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_events_host ON events(host_id)")
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_events_dedup ON events(dedup_key)")
@@ -387,7 +394,7 @@ class DatabaseManager:
                     if 'tz_naive' in cols:
                         cursor = conn.execute(
                             f"DELETE FROM {table} WHERE "
-                            + self.time_window('datetime(timestamp)', "? || ' days'", '<'),
+                            + self.time_window('timestamp', "? || ' days'", '<'),
                             (f"-{days}", f"-{days}"))
                     else:
                         cursor = conn.execute(

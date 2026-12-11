@@ -983,14 +983,14 @@ class Api:
         try:
             agg = self.svc.db.execute(
                 """SELECT COUNT(*) AS samples, AVG(speed) AS avg_kbps, MAX(speed) AS max_kbps
-                   FROM traffic WHERE ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-24 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-24 hours')))""",
+                   FROM traffic WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', '-24 hours')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', '-24 hours')))""",
                 fetch=True) or [{}]
         except Exception:
             agg = [{}]
         try:
             ping = self.svc.db.execute(
                 """SELECT AVG(ping_ms) AS avg_ping, AVG(loss)*100 AS loss
-                   FROM pings WHERE ((COALESCE(tz_naive, 1) = 0 AND datetime(timestamp) > datetime('now', '-24 hours')) OR (COALESCE(tz_naive, 1) = 1 AND datetime(timestamp) > datetime('now','localtime', '-24 hours')))""",
+                   FROM pings WHERE ((tz_naive = 0 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now', '-24 hours')) OR (tz_naive = 1 AND timestamp > strftime('%Y-%m-%dT%H:%M:%S','now','localtime', '-24 hours')))""",
                 fetch=True) or [{}]
         except Exception:
             ping = [{}]

@@ -272,6 +272,62 @@ def test_db_cleanup_uses_utc_not_only_localtime():
     assert "datetime('now'" in src
 
 
+# ---------- T1b: составной индекс (tz_naive, timestamp) ----------
+
+def test_db_tz_timestamp_indexes_created(tmp_path):
+    """На всех шести таблицах есть составной индекс в правильном порядке."""
+    import sqlite3
+
+    db = DatabaseManager(db_path=str(tmp_path / "idx.db"))
+    con = sqlite3.connect(db.db_path)
+    for table in sorted(DatabaseManager.ALLOWED_TABLES):
+        name = f"idx_{table}_tz_ts"
+        indexes = [r[0] for r in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=?", (table,))]
+        assert name in indexes, (table, indexes)
+        cols = [r[2] for r in con.execute(f"PRAGMA index_info({name})")]
+        assert cols == ["tz_naive", "timestamp"], (table, cols)
+    con.close()
+    db.close()
+
+
+def test_time_window_is_index_friendly():
+    """Фильтр не содержит COALESCE и не оборачивает колонку в datetime()."""
+    fragment = DatabaseManager.time_window("timestamp", "'-1 day'")
+    assert "COALESCE" not in fragment
+    assert "datetime(timestamp)" not in fragment
+    assert "strftime('%Y-%m-%dT%H:%M:%S'" in fragment
+    assert fragment.count("tz_naive") == 2
+
+
+def test_tz_filters_have_where_clause():
+    """Регрессия: при T1-замене WHERE терялся, и запросы падали молча."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for rel in ("netpulse/services.py", "netpulse/server.py"):
+        for i, line in enumerate((root / rel).read_text(encoding="utf-8").splitlines(), 1):
+            if "(tz_naive = 0" in line or "(tz_naive = 1" in line:
+                assert ("WHERE " in line or " AND " in line
+                        or "where " in line), (rel, i, line.strip())
+
+
+def test_time_window_query_uses_index(tmp_path):
+    """План запроса использует sql-индекс вместо full scan."""
+    db = DatabaseManager(db_path=str(tmp_path / "plan.db"))
+    db.execute("INSERT INTO traffic (timestamp, speed, tz_naive) VALUES (?,?,0)",
+               (DatabaseManager.now_utc().isoformat(), 1.0))
+    where = DatabaseManager.time_window("timestamp", "'-1 day'")
+    plan = db.execute(
+        "EXPLAIN QUERY PLAN SELECT id FROM traffic WHERE " + where,
+        fetch=True) or []
+    details = " | ".join(row["detail"] for row in plan)
+    assert "SEARCH" in details, details
+    assert "SCAN traffic" not in details, details
+    assert "idx_traffic_tz_ts" in details, details
+    db.close()
+
+
 # ---------- Runner ----------
 
 ALL_TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
