@@ -5,7 +5,7 @@
 Серверный кластер: [горячий резерв телеметрии и реплицируемый журнал](docs/CLUSTER.md).
 
 
-![Version](https://img.shields.io/badge/version-2.7.1-blue)
+![Version](https://img.shields.io/badge/version-2.9.0-blue)
 ![Python](https://img.shields.io/badge/python-3.12%2B-informational)
 ![Tests](https://github.com/kidjinbruh-del/netpulse-monitor/actions/workflows/tests.yml/badge.svg)
 ![License](https://img.shields.io/badge/license-AGPL--3.0--only-green)
