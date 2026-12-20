@@ -9,6 +9,37 @@ WinRM отвечает -> pc (ставит сторож).
 
 import json
 import logging
+
+try:
+    from pysnmp.hlapi import (CommunityData, ContextData, ObjectIdentity,
+                              ObjectType, SnmpEngine, UdpTransportTarget,
+                              UsmUserData, getCmd, usmHMACSHAAuthProtocol,
+                              usmAesCfb128Protocol)
+except Exception:
+    CommunityData = ContextData = ObjectIdentity = ObjectType = SnmpEngine = None
+    UdpTransportTarget = UsmUserData = getCmd = None
+
+
+def snmp_get_v3(ip, username, auth_key=None, priv_key=None,
+                 auth_protocol="sha", priv_protocol="aes", timeout=2.0):
+    """SNMPv3 USM: auth/priv опциональны. Возвращает (oid, value) или (None, error)."""
+    if getCmd is None:
+        raise RuntimeError("pysnmp is not installed")
+    auth = usmHMACSHAAuthProtocol if auth_protocol.lower() == "sha" else None
+    priv = usmAesCfb128Protocol if priv_key else None
+    user = UsmUserData(username, auth_key, priv_key,
+                       authProtocol=auth, privProtocol=priv)
+    engine = SnmpEngine()
+    transport = UdpTransportTarget((ip, 161), timeout=timeout)
+    iterator = getCmd(engine, user, transport, ContextData(),
+                      ObjectType(ObjectIdentity("1.3.6.1.2.1.1.5.0")))
+    error_indication, error_status, error_index, var_binds = next(iterator)
+    if error_indication:
+        return None, str(error_indication)
+    if error_status:
+        return None, str(error_status.prettyPrint())
+    oid, value = var_binds[0]
+    return oid.prettyPrint(), value.prettyPrint()
 import re
 import socket
 import subprocess

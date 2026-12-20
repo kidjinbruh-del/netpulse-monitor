@@ -446,7 +446,7 @@
         </div>
         <div id="infra-status" class="result-box muted">Опрос: ping + SNMP v2c (sysName, sysDescr, uptime). Тип можно менять вручную — тогда автоклассификация его не тронет</div>
         <table class="tbl" id="infra-table">
-          <thead><tr><th>Устройство</th><th>IP</th><th>Тип</th><th>Вендор</th><th>SNMP имя</th><th>Описание</th><th>Аптайм</th><th>Онлайн</th><th></th></tr></thead>
+          <thead><tr><th data-sort="name" onclick="UI.sortInfra('name')">Устройство ↕</th><th data-sort="ip" onclick="UI.sortInfra('ip')">IP ↕</th><th data-sort="dtype" onclick="UI.sortInfra('dtype')">Тип ↕</th><th>Вендор</th><th>SNMP имя</th><th>Описание</th><th data-sort="uptime_h" onclick="UI.sortInfra('uptime_h')">Аптайм ↕</th><th data-sort="online" onclick="UI.sortInfra('online')">Онлайн ↕</th><th></th></tr></thead>
           <tbody></tbody></table>
       </div>
     </section>
@@ -512,7 +512,14 @@
       </div>
       <div class="card">
         <div class="card-title">Обучение и прогноз
-          <button class="btn accent right" onclick="UI.aiTrain()"><svg class="ic sm"><use href="#i-zap"/></svg>Обучить на истории</button></div>
+          <button class="btn ghost right" onclick="UI.aiTrain()"><svg class="ic sm"><use href="#i-zap"/></svg>Обучить на истории</button></div>
+        <div class="feed-filter">
+          <label>Тип: <select id="ai-filter" class="inp sel" onchange="UI.setAiFilter(this.value)">
+            <option value="all">все</option><option value="ping_ms">Ping</option>
+            <option value="speed">Speed</option><option value="jitter">Jitter</option>
+          </select></label>
+          <label class="switch-row"><input type="checkbox" id="ai-recent" onchange="UI.toggleAiRecent()"><span>только за 15 минут</span></label>
+        </div>
         <div id="ai-train-status" class="result-box muted">Фоновое дообучение каждые 5 минут</div>
       </div>
       <div class="card"><div class="card-title">Лента аномалий с объяснениями</div>

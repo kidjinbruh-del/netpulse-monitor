@@ -105,17 +105,17 @@ class StatsWindow:
             """SELECT COUNT(*) AS n,
                       AVG(speed) AS avg_speed, MAX(speed) AS max_speed,
                       SUM(bytes_in_delta) AS total_in, SUM(bytes_out_delta) AS total_out
-               FROM traffic WHERE datetime(timestamp )> datetime('now','localtime','-24 hours')""")
+               FROM traffic WHERE timestamp > datetime(?)""", (DatabaseManager.safe_cutoff(hours=24),))
 
         p = self._fetch_one(
             """SELECT COUNT(*) AS n,
                       AVG(ping_ms) AS avg_ping, MAX(ping_ms) AS max_ping,
                       SUM(loss) AS lost
-               FROM pings WHERE datetime(timestamp )> datetime('now','localtime','-24 hours') AND ping_ms IS NOT NULL""")
+               FROM pings WHERE timestamp > datetime(?) AND ping_ms IS NOT NULL""", (DatabaseManager.safe_cutoff(hours=24),))
 
         a = self._fetch_one(
             """SELECT COUNT(*) AS n FROM alerts
-               WHERE datetime(timestamp )> datetime('now','localtime','-24 hours')""")
+               WHERE timestamp > datetime(?)""", (DatabaseManager.safe_cutoff(hours=24),))
 
         tr = self._fetch_one("SELECT COUNT(*) AS n, MIN(timestamp) AS first_ts FROM traffic")
 

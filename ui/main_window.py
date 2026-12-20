@@ -646,9 +646,10 @@ class App:
         try:
             avg_stats = self.db_manager.execute(
                 """SELECT 
-                    (SELECT AVG(speed) FROM traffic WHERE datetime(timestamp )> datetime('now','localtime','-1 hour')) as avg_speed,
-                    (SELECT AVG(ping_ms) FROM pings WHERE datetime(timestamp )> datetime('now','localtime','-1 hour') AND loss = 0 AND ping_ms IS NOT NULL) as avg_ping
+                    (SELECT AVG(speed) FROM traffic WHERE timestamp > datetime(?)) as avg_speed,
+                    (SELECT AVG(ping_ms) FROM pings WHERE timestamp > datetime(?) AND loss = 0 AND ping_ms IS NOT NULL) as avg_ping
                 """,
+                (DatabaseManager.safe_cutoff(hours=1), DatabaseManager.safe_cutoff(hours=1)),
                 fetch=True
             )
 
@@ -794,7 +795,7 @@ class App:
         lines = [
             "=" * 60,
             "ОТЧЁТ СЕТЕВОГО МОНИТОРИНГА",
-            f"Сгенерирован: {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}",
+            f"Сгенерирован: {DatabaseManager.now_utc().strftime('%d.%m.%Y %H:%M:%S')}",
             "=" * 60,
             "",
             "📈 ТРАФИК",

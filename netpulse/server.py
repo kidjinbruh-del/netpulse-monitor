@@ -1999,6 +1999,29 @@ class Handler(BaseHTTPRequestHandler):
                 {"error": f"слишком много неудачных попыток, подождите {wait} c"},
                 429)
             return
+
+        if path == "/api/docs":
+            html = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NetPulse API — Swagger UI</title>
+<style>html,body,#swagger { height:100%; margin:0 } body { background:#fafafa }</style>
+<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
+</head><body><div id="swagger"></div>
+<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script>
+new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
+  presets:[SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+  layout:'BaseLayout', displayRequestDuration:true });
+</script></body></html>"""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            body = html.encode("utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self._sec()
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
         if (path.startswith("/api/") or path == "/metrics"
                 or path in ("/journal.txt", "/journal.csv", "/report.txt")):
             if not self._authed(qs) and not (path == "/metrics" and self._metrics_authed()):

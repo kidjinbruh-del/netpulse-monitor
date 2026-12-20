@@ -14,11 +14,15 @@ import os
 import threading
 from datetime import datetime
 
+from core import DatabaseManager
+
+from core import DatabaseManager
+
 logger = logging.getLogger(__name__)
 
 
 def _now_iso():
-    return datetime.now().isoformat()
+    return DatabaseManager.now_utc().isoformat()
 
 
 class BackupWatch:
@@ -66,7 +70,7 @@ class BackupWatch:
 
             try:
                 mtime = self._newest_mtime(path)
-                age_h = (datetime.now().timestamp() - mtime) / 3600.0 \
+                age_h = (DatabaseManager.now_utc().timestamp() - mtime) / 3600.0 \
                     if mtime else None
             except Exception as e:
                 mtime, age_h = 0, None
@@ -107,7 +111,7 @@ class BackupWatch:
                         inv.note_event(hid, "backup", "CRITICAL",
                                        "backupwatch", msg,
                                        dedup_key=f"backup:{name}:"
-                                                 f"{datetime.now():%Y%m%d}",
+                                                 f"{DatabaseManager.now_utc():%Y%m%d}",
                                        dedup_hours=12)
             results.append({"resource": name, "path": path,
                             "ok": ok,
@@ -120,7 +124,7 @@ class BackupWatch:
 
     def _maybe_drill_reminder(self, cfg, results):
         """Раз в месяц напоминает проверить восстановление из копии."""
-        if not cfg.get("drill_reminder", True) or datetime.now().day != 1:
+        if not cfg.get("drill_reminder", True) or DatabaseManager.now_utc().day != 1:
             return
         journal = getattr(getattr(self.svc, "journal", None), "gateway", None)
         if journal:
@@ -129,7 +133,7 @@ class BackupWatch:
         else:
             recent = self.svc.db.execute(
                 """SELECT id FROM journal
-                   WHERE datetime(timestamp )> datetime('now','localtime','-31 days')
+                   WHERE timestamp > datetime(?)
                      AND (text LIKE '%реставрац%' OR text LIKE '%восстановлен%'
                           OR text LIKE '%drill%' OR text LIKE '%учени%')
                    LIMIT 1""", fetch=True)
