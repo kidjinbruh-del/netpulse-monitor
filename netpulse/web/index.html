@@ -103,7 +103,7 @@
         <div class="pill sys-pill" id="sys-pill" title="Процессор и память этой машины">
           <span>CPU <b id="pill-cpu">—%</b></span><span>RAM <b id="pill-mem">—%</b></span>
         </div>
-        <div class="pill" id="mode-pill" title="Режим трафика: Live=scapy, Net=psutil"><span class="dot"></span><b>…</b></div>
+        <div class="pill" id="mode-pill" title="NetPulse: мониторинг трафика и сети в реальном времени"><span class="dot"></span><b>…</b></div>
         <div class="pill quality-pill" id="quality-pill"><span class="dot"></span><span id="quality-text">—</span></div>
         <span id="connection-state" class="connection-state" role="status">Подключение…</span><div class="pill clock" id="clock">--:--:--</div>
         <button class="icon-btn" title="Отчёт TXT" onclick="window.open('/report.txt')"><svg class="ic"><use href="#i-doc"/></svg></button>
@@ -614,11 +614,15 @@
           <div><h2 id="cluster-title">Состояние кластера</h2><p class="muted" id="cluster-message" role="status">Загрузка состояния…</p></div>
           <button class="btn ghost" id="cluster-refresh" type="button" onclick="UI.loadCluster()">Обновить</button>
         </header>
+        <div id="cluster-setup" class="cluster-setup" hidden></div>
         <div id="cluster-data" hidden>
           <dl class="cluster-facts">
             <div><dt>Кворум журнала</dt><dd id="cluster-quorum">—</dd></div>
             <div><dt>Лидер записи</dt><dd id="cluster-leader">—</dd></div>
             <div><dt>Источник телеметрии</dt><dd id="cluster-source">—</dd></div>
+            <div><dt>Шлюзов настроено</dt><dd id="cluster-gateways">—</dd></div>
+            <div><dt>Проверено</dt><dd id="cluster-checked">—</dd></div>
+            <div><dt>Ответ шлюза</dt><dd id="cluster-latency">—</dd></div>
           </dl>
           <div class="table-scroll"><table class="topology-table cluster-table" aria-label="Голосующие узлы">
             <thead><tr><th scope="col">Узел</th><th scope="col">Статус</th><th scope="col">Роль</th></tr></thead>

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
-from netpulse.server import Api
+from netpulse.cluster_journal import JournalUnavailable
+from netpulse.server import Api, CLUSTER_SETUP
 
 
 def test_topology_uses_observations_and_labels_gateway_without_reply(monkeypatch):
@@ -51,10 +52,87 @@ def test_topology_uses_observations_and_labels_gateway_without_reply(monkeypatch
     ]
 
 
-def test_cluster_status_passes_gateway_state_or_reports_unconfigured():
+def test_cluster_status_reports_unconfigured_with_setup_hint():
     api = object.__new__(Api)
     api.svc = SimpleNamespace(journal=None)
-    assert api.cluster_status({}) == {"ok": True, "configured": False}
-    state = {"ok": True, "configured": True, "leader": "node-a", "quorum": True}
-    api.svc.journal = SimpleNamespace(gateway=SimpleNamespace(request=lambda path: state))
-    assert api.cluster_status({}) == state
+    result = api.cluster_status({})
+    assert result["ok"] is True
+    assert result["configured"] is False
+    assert result["state"] == "unconfigured"
+    assert result["setup"] == CLUSTER_SETUP
+    assert "NETPULSE_JOURNAL_GATEWAYS" in result["setup"]
+    assert "NETPULSE_CLUSTER_JOURNAL_TOKEN" in result["setup"]
+
+
+def test_cluster_status_enriches_gateway_response():
+    response = {
+        "ok": True, "configured": True, "leader": "node-a", "quorum": True,
+        "telemetry": "primary", "nodes": [{"id": "node-a", "reachable": True}],
+    }
+    gateway = SimpleNamespace(
+        origins=["https://gw-a.example", "https://gw-b.example"],
+        request=lambda path: response,
+    )
+    api = object.__new__(Api)
+    api.svc = SimpleNamespace(journal=SimpleNamespace(gateway=gateway))
+    state = api.cluster_status({})
+    assert state["configured"] is True
+    assert state["state"] == "healthy"
+    assert state["ok"] is True and state["quorum"] is True
+    assert state["leader"] == "node-a" and state["telemetry"] == "primary"
+    assert state["nodes"] == response["nodes"]
+    assert state["gateways"] == gateway.origins
+    assert state["gateway_count"] == 2
+    assert state["checked_at"].endswith("Z")
+    assert isinstance(state["latency_ms"], int) and state["latency_ms"] >= 0
+
+
+def test_cluster_status_degrades_without_quorum():
+    response = {
+        "ok": False, "configured": True, "leader": None, "quorum": False,
+        "telemetry": None, "nodes": [{"id": "node-a", "reachable": False}],
+    }
+    gateway = SimpleNamespace(
+        origins=["https://gw-a.example"],
+        request=lambda path: response,
+    )
+    api = object.__new__(Api)
+    api.svc = SimpleNamespace(journal=SimpleNamespace(gateway=gateway))
+    state = api.cluster_status({})
+    assert state["state"] == "degraded"
+    assert state["ok"] is False and state["quorum"] is False
+    assert state["leader"] is None and state["telemetry"] is None
+    assert state["nodes"] == response["nodes"]
+
+
+def test_cluster_status_maps_gateway_failure_to_503():
+    def reject(path):
+        raise JournalUnavailable(401, "Шлюз отклонил запрос к журналу.")
+
+    gateway = SimpleNamespace(origins=["https://gw-a.example"], request=reject)
+    api = object.__new__(Api)
+    api.svc = SimpleNamespace(journal=SimpleNamespace(gateway=gateway))
+    status, body = api.cluster_status({})
+    assert status == 503
+    assert body["state"] == "unavailable"
+    assert body["configured"] is True and body["ok"] is False
+    assert body["quorum"] is False and body["leader"] is None
+    assert body["gateways"] == ["https://gw-a.example"]
+    assert "NETPULSE_CLUSTER_JOURNAL_TOKEN" in body["error"]
+
+
+def test_cluster_status_hides_unexpected_gateway_errors_and_bad_payloads():
+    def explode(path):
+        raise RuntimeError("internal-secret-detail")
+
+    gateway = SimpleNamespace(origins=["https://gw-a.example"], request=explode)
+    api = object.__new__(Api)
+    api.svc = SimpleNamespace(journal=SimpleNamespace(gateway=gateway))
+    status, body = api.cluster_status({})
+    assert status == 502 and body["state"] == "error"
+    assert "internal-secret-detail" not in str(body)
+
+    gateway.request = lambda path: {"unexpected": True}
+    status, body = api.cluster_status({})
+    assert status == 502 and body["state"] == "error"
+    assert body["gateways"] == ["https://gw-a.example"]

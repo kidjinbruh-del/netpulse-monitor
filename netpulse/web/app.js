@@ -128,6 +128,22 @@ function timeAgo(ts) {
 
 /* ================= графики ================= */
 
+function professionalIcon(name) {
+  const allowed = {network:"i-globe", activity:"i-dash", clock:"i-clock", server:"i-server",
+                   signal:"i-route", chip:"i-chip", check:"i-check", document:"i-doc",
+                   monitor:"i-lan", shield:"i-shield", globe:"i-globe", bolt:"i-zap",
+                   speed:"i-up", ping:"i-route", jitter:"i-clock"};
+  if (!name || !allowed[name]) return "";
+  const icon = allowed[name];
+  return `<svg class="pro-icon" aria-hidden="true"><use href="#${icon}"/></svg>`;
+}
+function svgIcon(id, cls = "ic sm") {
+  const allowed = new Set(["i-apps","i-bell","i-block","i-capture","i-check","i-chip","i-clock",
+    "i-dash","i-doc","i-down","i-gear","i-globe","i-lan","i-lock","i-logo","i-play","i-refresh",
+    "i-route","i-search","i-server","i-shield","i-stop","i-up","i-warn","i-x","i-zap"]);
+  if (!allowed.has(id)) return "";
+  return `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+}
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
 }
@@ -484,7 +500,7 @@ const UI = {
   async loadWhoami() {
     try {
       const u = await apiGet("whoami");
-      $("whoami").textContent = "👤 " + (u.user || "?") +
+      $("whoami").textContent = (u.user || "?") +
         (u.auth_enabled ? "" : " · локальный режим");
     } catch (e) { void e; }
   },
@@ -525,8 +541,8 @@ const UI = {
     if (pill) {
       pill.querySelector(".dot").style.background =
         snap.mode.admin ? cssVar("--cyan") : cssVar("--accent");
-      pill.innerHTML = `<span class="dot"></span><b>${modeNames[snap.mode.traffic] || ""}</b>` +
-        (snap.mode.admin ? " admin" : "");
+      pill.innerHTML = `<span class="dot"></span><b>Работает</b>` +
+        `<span class="muted"> · live monitoring</span>`;
     }
 
     $("ss-total-down").textContent = fmtMB(snap.total_down_mb) + " MB";
@@ -1098,8 +1114,8 @@ const UI = {
       const filter = this._aiFilter || "all";
       const recent = !!this._aiRecent;
       const cutoff = Date.now() - 15 * 60 * 1000;
-      const icons = { speed: "\u{1F680}", down_kbps: "\u{1F680}", up_kbps: "\u{1F680}",
-                      ping_ms: "\u{1F4E1}", jitter: "\u{1F4CD}" };
+      const icons = { speed: "speed", down_kbps: "speed", up_kbps: "speed",
+                      ping_ms: "ping", jitter: "jitter" };
       let list = (d.anomalies || []).slice();
       if (filter !== "all") list = list.filter(a =>
         Object.keys(a.features || {}).some(k => k === filter || k.includes(filter)));
@@ -1111,15 +1127,15 @@ const UI = {
         const conf = a.confidence || 0;
         const f = a.features || {};
         const badge = Object.entries(f).map(([k, v]) => {
-          const icon = icons[k] || (k.includes("ping") ? icons.ping_ms :
-                       k.includes("speed") ? icons.speed : "\u{2022}");
-          return `${icon} ${esc(k)}: ${fmtNum(v)}`;
+          const icon = icons[k] || (k.includes("ping") ? "ping" :
+                       k.includes("speed") || k.includes("bytes") ? "speed" : "");
+          return `${professionalIcon(icon)} ${esc(k)}: ${fmtNum(v)}`;
         }).join(" · ");
         return `<div class="feed-item unread">
           <div class="fi-head"><span class="fi-type chip ${conf > 0.8 ? "CRITICAL" : "WARN"}">аномалия ${(conf * 100).toFixed(0)}%</span>
             <time class="time-stamp">${esc(String(a.timestamp).slice(11, 19))}</time></div>
           <div class="fi-body mono">${badge}</div></div>`;
-      }).join("") : `<div class="empty-state"><span class="empty-icon">\u2705</span><b>Аномалий нет</b><small>За выбранный фильтр аномалий не обнаружено</small></div>`;
+      }).join("") : `<div class="empty-state">${professionalIcon("shield")}<b>Аномалий нет</b><small>За выбранный фильтр аномалий не обнаружено</small></div>`;
     } catch (e) { void e; }
   },
   setAiFilter(value) {
@@ -1210,7 +1226,7 @@ const UI = {
           <td>${esc(e.user_name || e.host || "")}</td>
           <td>${esc(e.text)}</td>
           <td class="mono">${e.minutes ? e.minutes : ""}</td>
-          <td><button class="mini-btn" title="удалить" onclick="UI.journalDel(${e.id})">✕</button></td>
+          <td><button class="mini-btn" title="Удалить запись" aria-label="Удалить запись" onclick="UI.journalDel(${e.id})">${svgIcon("i-x")}</button></td>
         </tr>`).join("") : `<tr><td colspan="6" class="muted">Пока пусто — добавьте первую запись</td></tr>`;
       this.loadJournalReport();
       this.loadPlanner();
@@ -1281,7 +1297,7 @@ const UI = {
               <td>${esc(m.name)}</td>
               <td class="mono">${esc(m.ip || "")}</td>
               <td class="muted">${esc((m.os || "").slice(0, 28))}</td>
-              <td>${m.online ? "🟢" : "🔴"}</td>
+              <td>${m.online ? '<span class="ok-dot"></span>в сети' : '<span class="off-dot"></span>офлайн'}</td>
               <td><span style="color:${color};font-weight:600">${score}</span></td>
               <td class="muted">${esc(String(m.last_seen || "").slice(5, 16).replace("T", " "))}</td>
             </tr>`;
@@ -1424,9 +1440,9 @@ const UI = {
               <td>${esc(m.sys_name || "—")}</td>
               <td class="muted">${esc((m.sys_descr || "—").slice(0, 60))}</td>
               <td class="mono">${m.uptime_h != null ? m.uptime_h + " ч" : "—"}</td>
-              <td>${m.online ? "🟢" : "🔴"}</td>
+              <td>${m.online ? '<span class="ok-dot"></span>в сети' : '<span class="off-dot"></span>офлайн'}</td>
               <td>${(m.dtype === "router" || m.dtype === "switch" || m.dtype === "infra") && m.ip
-                    ? `<a class="mini-btn" href="http://${esc(m.ip)}" target="_blank" title="Веб-интерфейс устройства">🌐</a>` : ""}</td>
+                    ? `<a class="mini-btn" href="http://${esc(m.ip)}" target="_blank" title="Веб-интерфейс устройства" aria-label="Веб-интерфейс устройства">${svgIcon("i-globe")}</a>` : ""}</td>
             </tr>`;
             }).join("");
           })()
@@ -1514,7 +1530,7 @@ const UI = {
              ${isSelf ? "" : `<button class="btn ghost" onclick="UI.wakeCur()">WoL</button>`}
              <button class="btn ghost" onclick="UI.pingCur()">Ping</button>
              <button class="btn ghost" onclick="UI.traceCur()">Traceroute</button>
-             <button class="mini-btn" onclick="document.getElementById('park-detail').classList.add('hidden')">✕</button>
+             <button class="mini-btn" title="Закрыть" aria-label="Закрыть карточку" onclick="document.getElementById('park-detail').classList.add('hidden')">${svgIcon("i-x")}</button>
            </span>
          </div>
          <div class="muted">${esc(d.os || "")} · ${esc(d.ip || "ip?")} ·
@@ -1759,7 +1775,7 @@ const UI = {
       });
       const hostSaved = $("set-web-host").value.trim() || "127.0.0.1";
       const needRestart = !["127.0.0.1", "localhost"].includes(hostSaved)
-        ? "<br>⚠️ web_host изменён — перезапустите задачу NetPulse (schtasks /End + /Run)"
+        ? "<br>Внимание: web_host изменён — перезапустите задачу NetPulse (schtasks /End + /Run)"
         : "";
       $("settings-status").innerHTML =
         `Сохранено и применено (${new Date().toLocaleTimeString("ru-RU")})${needRestart}`;
@@ -1841,7 +1857,7 @@ const UI = {
       const r = await apiGet("sla?days=30");
       const box = $("sla-box");
       const d = r.devices || [];
-      if (!d.length) { this.emptyState("sla-box", "\u23F3", "Ожидание сбора статистики", "Нужно минимум 24 часа наблюдений за хостами — затем здесь появится SLA."); return; }
+      if (!d.length) { this.emptyState("sla-box", professionalIcon("clock"), "Ожидание сбора статистики", "Нужно минимум 24 часа наблюдений за хостами — затем здесь появится SLA."); return; }
       const tr = (x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.ip||"")}</td>` +
         `<td>${(x.sla? x.sla.toFixed(2) : "—")}%</td><td>${x.offline ?? 0}</td>` +
         `<td>${x.up ?? 0}</td><td>${x.total ?? 0}</td></tr>`;
@@ -1868,7 +1884,7 @@ const UI = {
       const box = $("l2-box");
       const ports = r.ports || [];
       if (!ports.length) {
-        this.emptyState("l2-box", "\u{1F537}", "Ожидание данных L2", "Настройте SNMP community на коммутаторах и нажмите «Опрос».");
+        this.emptyState("l2-box", professionalIcon("lan"), "Ожидание данных L2", "Настройте SNMP community на коммутаторах и нажмите «Опрос».");
         return;
       }
       const tr = (p) => `<tr><td class='mono'>${esc(p.mac||"")}</td><td>${esc(p.port||"")}</td><td>${esc(p.switch||"")}</td><td>${esc(p.mapped||"")}</td></tr>`;
@@ -1881,7 +1897,7 @@ const UI = {
       const r = await apiGet("geomap?limit=150");
       const box = $("geo-box");
       const cc = r.countries || [];
-      if (!cc.length) { this.emptyState("geo-box", "\u{1F30D}", "Атак не обнаружено", "Внешних атак за выбранный период не зафиксировано.", "geo-empty world-map"); return; }
+      if (!cc.length) { this.emptyState("geo-box", professionalIcon("globe"), "Атак не обнаружено", "Внешних атак за выбранный период не зафиксировано.", "geo-empty world-map"); return; }
       const bar = (c) => `<div class="geo-row"><span class="geo-flag">${c.flag||""}</span>` +
         `<span>${esc(c.country)}</span><span class="geo-bar"><i style="width:${Math.min(100, (c.n/cc[0].n)*100)}%"></i></span>` +
         `<b>${c.n}</b></div>`;
@@ -1895,7 +1911,7 @@ const UI = {
       const box = $("pxm-box");
       $("pxm-ts").textContent = r.fetched ? "снимок: " + r.last_update : (r.enabled ? (r.error||"нет снимка — нажмите «Опрос»") : "PVE не настроен (config proxmox)");
       const nodes = r.nodes || [];
-      if (!nodes.length) { this.emptyState("pxm-box", "\u{1F5A5}", "Не настроено", r.enabled ? "Проверьте подключение Proxmox и нажмите «Опрос»." : "Укажите proxmox в config.json."); return; }
+      if (!nodes.length) { this.emptyState("pxm-box", professionalIcon("server"), "Не настроено", r.enabled ? "Проверьте подключение Proxmox и нажмите «Опрос»." : "Укажите proxmox в config.json."); return; }
       const tr = (n) => `<tr><td>${esc(n.node)}</td><td>${n.cpu_status}</td><td>${n.cpu || "—"}%</td><td>${n.mem || "—"}%</td><td>${n.uptime}</td></tr>`;
       box.innerHTML = `<table><thead><tr><th>Узел</th><th>Статус</th><th>CPU</th><th>RAM</th><th>Uptime</th></tr></thead>` +
         `<tbody>${nodes.map(tr).join("")}</tbody></table>` +
@@ -1907,7 +1923,7 @@ const UI = {
       const r = await apiGet("mtrhistory?hours=24");
       const box = $("mtrhist-box");
       const entries = r.entries || [];
-      if (!entries.length) { this.emptyState("mtrhist-box", "\u{1F4E1}", "Ожидание данных", "Появятся после первого MTR-опроса по расписанию."); return; }
+      if (!entries.length) { this.emptyState("mtrhist-box", professionalIcon("route"), "Ожидание данных", "Появятся после первого MTR-опроса по расписанию."); return; }
       const tr = (x) => `<tr><td class='mono'>${esc(x.target)}</td><td>${esc(x.ts||"")}</td><td>${x.hops}</td><td>${x.loss}%</td><td>${x.avg_ms ?? "—"}</td></tr>`;
       box.innerHTML = `<table><thead><tr><th>Цель</th><th>Время</th><th>Хопов</th><th>Потери</th><th>Средний, ms</th></tr></thead>` +
         `<tbody>${entries.slice(-60).map(tr).join("")}</tbody></table>`;
@@ -1938,8 +1954,8 @@ const UI = {
       const r = await apiGet("audit?limit=100");
       const box = $("audit-box");
       const rows = r.entries || [];
-      if (!rows.length) { this.emptyState("audit-box", "\u{1F4DC}", "Ожидание событий", "Изменения настроек появятся здесь после первых действий."); return; }
-      const tr = (x) => `<tr><td class='mono'>${esc(x[0]||"")}</td><td>${esc(x[1]||"")}</td><td class='mono'>${esc(x[3]||"")}</td><td>${x[4]==200?"<span class='ok'>ok</span>":"<span class='warn'>"+x[4]+"</span>"}</td></tr>`;
+      if (!rows.length) { this.emptyState("audit-box", professionalIcon("document"), "Ожидание событий", "Изменения настроек появятся здесь после первых действий."); return; }
+      const tr = (x) => `<tr><td class='mono'>${esc(x.timestamp||"")}</td><td>${esc(x.user||"")}</td><td class='mono'>${esc(x.action||"")}</td><td>${x.status==200?"<span class='ok'>ok</span>":"<span class='warn'>"+esc(String(x.status ?? ""))+"</span>"}</td></tr>`;
       box.innerHTML = `<table><thead><tr><th>Время</th><th>Пользователь</th><th>Действие</th><th>Статус</th></tr></thead>` +
         `<tbody>${rows.map(tr).join("")}</tbody></table>`;
     } catch (e) { $("audit-box").textContent = String(e); }
@@ -1950,26 +1966,72 @@ const UI = {
     button.disabled = true;
     const message = $("cluster-message");
     const data = $("cluster-data");
+    const setup = $("cluster-setup");
     try {
       const state = await apiGet("clusterstatus");
-      data.hidden = !state.configured;
       if (!state.configured) {
-        message.textContent = "Кластер не настроен для этого экземпляра NetPulse.";
+        data.hidden = true;
+        setup.hidden = false;
+        delete message.dataset.state;
+        message.textContent = state.message || "Кластер не настроен для этого экземпляра NetPulse.";
+        const variables = Object.entries(state.setup || {});
+        setup.innerHTML = `<div class="empty-state cluster-empty">` +
+          `<span class="empty-icon">${professionalIcon("server")}</span>` +
+          `<b>Кластер не настроен</b>` +
+          `<small>Задайте переменные окружения и перезапустите NetPulse.</small>` +
+          (variables.length
+            ? `<dl class="cluster-setup-list">${variables.map(([name, hint]) =>
+                `<div><dt><code>${esc(name)}</code></dt><dd>${esc(hint)}</dd></div>`).join("")}</dl>`
+            : "") +
+          `</div>`;
         return;
       }
-      message.textContent = state.quorum ? "Кворум подтверждён" : "Кворум журнала недоступен";
-      $("cluster-quorum").textContent = state.quorum ? "Доступен" : "Недоступен";
+      setup.hidden = true;
+      setup.textContent = "";
+      data.hidden = false;
+      const quorum = state.quorum === true;
+      const degraded = state.state === "degraded";
+      message.dataset.state = quorum ? "ok" : "warning";
+      message.textContent = quorum
+        ? "Кворум подтверждён"
+        : (degraded ? "Кластер в деградированном режиме: кворум журнала недоступен" : "Кворум журнала недоступен");
+      const quorumCell = $("cluster-quorum");
+      quorumCell.textContent = quorum ? "Доступен" : "Недоступен";
+      quorumCell.dataset.state = quorum ? "ok" : "warning";
       $("cluster-leader").textContent = state.leader || "Не подтверждён";
-      $("cluster-source").textContent = {primary:"Основной", standby:"Резервный"}[state.telemetry] || "Нет свежих данных";
+      $("cluster-source").textContent = {primary: "Основной", standby: "Резервный"}[state.telemetry] || "Нет свежих данных";
+      const gateways = Array.isArray(state.gateways) ? state.gateways : [];
+      const gatewayCount = state.gateway_count ?? gateways.length;
+      const gw = $("cluster-gateways");
+      gw.textContent = gatewayCount ? String(gatewayCount) : "—";
+      gw.title = gateways.join(", ");
+      const checked = state.checked_at ? new Date(state.checked_at) : new Date();
+      $("cluster-checked").textContent = isNaN(checked.getTime())
+        ? String(state.checked_at || "—")
+        : checked.toLocaleTimeString("ru-RU");
+      $("cluster-latency").textContent = Number.isFinite(state.latency_ms)
+        ? state.latency_ms + " мс"
+        : "—";
       const nodes = Array.isArray(state.nodes) ? state.nodes : [];
-      $("cluster-nodes").innerHTML = nodes.map(node => '<tr><td>' + esc(node.id) +
-        '</td><td>' + (node.reachable ? "Доступен" : "Нет ответа") + '</td><td>' +
-        (node.id === state.leader ? "Лидер" : "Голосующий узел") + '</td></tr>').join("");
+      $("cluster-nodes").innerHTML = nodes.length
+        ? nodes.map(node => {
+            const id = esc(node.id ?? "?");
+            const reachable = node.reachable === true;
+            const status = reachable
+              ? '<span class="ok-dot" aria-hidden="true"></span>Доступен'
+              : '<span class="off-dot" aria-hidden="true"></span>Нет ответа';
+            const role = node.id === state.leader ? "Лидер" : "Голосующий узел";
+            return `<tr><td>${id}</td><td>${status}</td><td>${esc(role)}</td></tr>`;
+          }).join("")
+        : '<tr><td colspan="3" class="muted">Шлюз не сообщил состав голосующих узлов</td></tr>';
     } catch (error) {
+      setup.hidden = true;
+      setup.textContent = "";
+      data.hidden = true;
+      message.dataset.state = "error";
       message.textContent = error.detail
         ? "Кластер: " + error.detail
         : "Не удалось получить состояние кластера. Повторите обновление.";
-      data.hidden = true;
       if (error instanceof UnauthorizedError) this.showLogin();
     } finally {
       button.disabled = false;

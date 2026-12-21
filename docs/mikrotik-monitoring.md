@@ -48,8 +48,8 @@ NetPulse 2.4 опрашивает MikroTik в фоне и отдаёт кэш ч
 
 Готовые файлы: `deploy/observability/`. Prometheus хранит историю и вычисляет скорость из счётчиков, Grafana показывает готовый дашборд. NetPulse экспортирует CPU, память, uptime, состояния интерфейсов, байты, ошибки и потери пакетов, а также качество сети самого сервера.
 
-1. Установите Docker Compose. Создайте `deploy/observability/secrets/`.
-2. Создайте случайный длинный токен в `netpulse_metrics_token.txt`, без кавычек; такое же значение задайте в `NP_METRICS_TOKEN` процесса NetPulse. В `grafana_admin_password.txt` положите отдельный случайный пароль администратора Grafana. Для Alertmanager создайте третий отдельный токен в `netpulse_alertmanager_token.txt` и задайте то же значение процессу NetPulse в `NP_ALERTMANAGER_TOKEN`. Каталог исключён из Git.
+1. Установите Docker Compose. Создайте `deploy/observability/secrets/` командой `python3 deploy/observability/init_secrets.py`.
+2. Скрипт создаёт три разных случайных значения: `netpulse_metrics_token.txt` (без кавычек; такое же значение задайте в `NP_METRICS_TOKEN` процесса NetPulse), `grafana_admin_password.txt` (отдельный пароль администратора Grafana) и `netpulse_alertmanager_token.txt` (то же значение задайте процессу NetPulse в `NP_ALERTMANAGER_TOKEN`). Каталог исключён из Git.
 3. В NetPulse включите `web_auth_enabled`, задайте отдельный административный токен. Bearer-токен метрик разрешает только `/metrics`, доступа к настройкам и операциям он не даёт.
 4. Проверьте target в `prometheus/prometheus.yml`. По умолчанию контейнер обращается к `host.docker.internal:8770` по HTTP. Это пример для доверенной локальной сети Docker на одном компьютере. NetPulse с bind `127.0.0.1` из контейнера обычно недоступен: настройте доступный контейнеру адрес и ограничьте вход firewall подсетью Docker. Автоматически NetPulse сетевые настройки не меняет.
 5. Для обращения через LAN используйте HTTPS NetPulse, `scheme: https`, правильный hostname и `tls_config.ca_file` с примонтированной CA. Проверку TLS не отключайте.

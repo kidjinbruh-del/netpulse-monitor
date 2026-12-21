@@ -2,36 +2,72 @@ services:
   netpulse:
     build: .
     ports:
-      - "8770:8770"
+      - "127.0.0.1:8770:8770"
     volumes:
       - netpulse-data:/data
     environment:
-      NETPULSE_DATA_DIR: /data
+      NETPULSE_WEB_HOST: "0.0.0.0"
       NETPULSE_NO_BROWSER: "1"
     restart: unless-stopped
 
   prometheus:
     image: prom/prometheus:v3.15.1
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./deploy/observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./deploy/observability/prometheus/rules:/etc/prometheus/rules:ro
+      - ./deploy/observability/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    secrets:
+      - netpulse_metrics_token
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:11.6.0
+    image: grafana/grafana:13.3.0
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./deploy/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    secrets:
+      - grafana_admin_password
     restart: unless-stopped
 
   alertmanager:
-    image: prom/alertmanager:v0.28.1
+    image: prom/alertmanager:v0.34.2
     ports:
-      - "9093:9093"
+      - "127.0.0.1:9093:9093"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./deploy/observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    secrets:
+      - netpulse_alertmanager_token
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
     restart: unless-stopped
 
 volumes:
   netpulse-data:
+  prometheus-data:
+  grafana-data:
+  alertmanager-data:
+
+secrets:
+  netpulse_metrics_token:
+    file: ./deploy/observability/secrets/netpulse_metrics_token.txt
+  netpulse_alertmanager_token:
+    file: ./deploy/observability/secrets/netpulse_alertmanager_token.txt
+  grafana_admin_password:
+    file: ./deploy/observability/secrets/grafana_admin_password.txt

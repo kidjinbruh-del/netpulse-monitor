@@ -225,7 +225,10 @@ python main.py
 ## 6. REST API
 
 Авторизация: заголовок `X-Auth: <токен>` (при включённой auth). Все мутации —
-только `Content-Type: application/json` + `X-Auth` (анти-CSRF).
+только `Content-Type: application/json` + `X-Auth` (анти-CSRF). Роль `viewer`
+не имеет права на изменения, а чувствительные GET (`/api/settings`,
+`/api/selftest`, `/api/backuplist`, `/api/audit`) для неё отвечают 403.
+Swagger UI доступен на `/api/docs` и работает на локальных ассетах без CDN.
 
 ### Основные GET
 
@@ -296,7 +299,7 @@ python main.py
 
 ```bash
 .venv/bin/python -m pytest -q
-# 146 passed, 2 skipped (2 кластерных теста требуют собранного бинарника)
+# 199 passed, 2 skipped (2 кластерных теста требуют собранного бинарника)
 ```
 
 CI (`.github/workflows/tests.yml`) прогоняет pytest на Windows и Ubuntu,
@@ -335,13 +338,14 @@ netpulse/            веб-версия (основная)
   wol.py               Wake-on-LAN
   config.py            конфигурация (слияние, DPAPI, NETPULSE_* env)
   web/                 дашборд (index.html, app.js, operations.js, topology.js, style.css, sw.js)
+  web/vendor/swagger-ui/ локальные ассеты Swagger UI для /api/docs
   gpo/                 PowerShell-скрипт инвентаря
   runbooks/            JSON-сценарии кнопок
 core/                общее ядро: БД (WAL), пингер, сниффер, traceroute, security
 ai/                  агенты аномалий и прогнозов
 ui/                  desktop-интерфейс (legacy)
 tools/               install_linux.sh, launch_netpulse.py, linux_lab.sh
-tests/               pytest: 146 тестов
+tests/               pytest: 199 тестов
 deploy/              Zabbix-шаблон, Prometheus/Grafana/Alertmanager
 docs/                Linux, recovery, operations, MikroTik, скриншоты
 _legacy/             архив первой версии

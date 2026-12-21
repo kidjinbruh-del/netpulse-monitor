@@ -74,6 +74,13 @@ AUTH_BLOCK_SEC = 600
 # Публичные эндпоинты: не считаются неудачной авторизацией и не блокируются.
 # whoami/meta — SPA проверяет сессию ДО ввода токена; login — сам вход.
 PUBLIC_ENDPOINTS = {"whoami", "meta", "login", "refresh", "logout"}
+# Чувствительные GET-эндпоинты: только admin/operator, наблюдателю (viewer) — 403.
+VIEWER_READ_DENIED = {"settings", "selftest", "backuplist", "audit"}
+CLUSTER_SETUP = {
+    "NETPULSE_JOURNAL_GATEWAYS": "Один или два HTTPS-адреса Rust-шлюзов через запятую (для локального стенда допустим http://127.0.0.1:…)",
+    "NETPULSE_CLUSTER_JOURNAL_TOKEN": "Токен 32–256 ASCII-символов без пробелов, общий с Rust-шлюзами",
+    "NETPULSE_CLUSTER_CA": "Необязательный PEM-файл доверенного CA для HTTPS",
+}
 SESSION_ACCESS_SEC = 30 * 60
 SESSION_REFRESH_SEC = 7 * 24 * 3600
 
@@ -524,11 +531,71 @@ class Api:
     def cluster_status(self, q):
         gateway = getattr(getattr(self.svc, "journal", None), "gateway", None)
         if gateway is None:
-            return {"ok": True, "configured": False}
+            return {
+                "ok": True,
+                "configured": False,
+                "state": "unconfigured",
+                "message": "Кластер не настроен для этого экземпляра NetPulse.",
+                "setup": CLUSTER_SETUP,
+            }
+        origins = [str(origin) for origin in (getattr(gateway, "origins", None) or [])]
+        base = {
+            "configured": True,
+            "gateways": origins,
+            "gateway_count": len(origins),
+            "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        started = time.monotonic()
+
+        def failure(status, state, message):
+            return (status, {
+                **base,
+                "ok": False,
+                "state": state,
+                "quorum": False,
+                "leader": None,
+                "telemetry": None,
+                "nodes": [],
+                "latency_ms": int(round((time.monotonic() - started) * 1000)),
+                "error": message,
+            })
+
         try:
-            return gateway.request("/status")
-        except JournalUnavailable:
-            return (503, {"ok": False, "configured": True, "error": "Нет ответа от шлюза кластера"})
+            payload = gateway.request("/status")
+        except JournalUnavailable as error:
+            message = str(error) or "Нет ответа от шлюза кластера"
+            if getattr(error, "status", 503) in (401, 403):
+                message += " Проверьте NETPULSE_CLUSTER_JOURNAL_TOKEN."
+            logger.warning("[cluster] статус недоступен: %s", message)
+            return failure(503, "unavailable", message)
+        except Exception:
+            logger.exception("[cluster] ошибка запроса статуса")
+            return failure(502, "error", "Не удалось получить состояние кластера")
+        if not isinstance(payload, dict) or "quorum" not in payload:
+            logger.warning("[cluster] шлюз вернул неожиданный статус")
+            return failure(502, "error", "Шлюз вернул некорректный ответ о состоянии кластера")
+        quorum = bool(payload.get("quorum"))
+        nodes = [node for node in (payload.get("nodes") or [])
+                 if isinstance(node, dict)] if isinstance(payload.get("nodes"), list) else []
+        telemetry = payload.get("telemetry")
+        if telemetry not in ("primary", "standby"):
+            telemetry = None
+        leader = payload.get("leader")
+        if not isinstance(leader, str) or not leader:
+            leader = None
+        result = {
+            **base,
+            "ok": bool(payload.get("ok", quorum)) and quorum,
+            "state": "healthy" if quorum else "degraded",
+            "quorum": quorum,
+            "leader": leader,
+            "telemetry": telemetry,
+            "nodes": nodes,
+            "latency_ms": int(round((time.monotonic() - started) * 1000)),
+        }
+        if payload.get("error"):
+            result["error"] = str(payload["error"])[:300]
+        return result
 
     # ----- состояние -----
 
@@ -1915,14 +1982,15 @@ class Handler(BaseHTTPRequestHandler):
         self._sec()
         self.end_headers()
 
-    def _sec(self):
+    def _sec(self, csp=None):
         """Заголовки безопасности на каждый ответ."""
+        policy = csp or (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:")
         for k, v in (("X-Frame-Options", "DENY"),
                      ("X-Content-Type-Options", "nosniff"),
                      ("Referrer-Policy", "no-referrer"),
-                     ("Content-Security-Policy",
-                      "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                      "style-src 'self' 'unsafe-inline'; img-src 'self' data:")):
+                     ("Content-Security-Policy", policy)):
             self.send_header(k, v)
 
     # ---------- ответы ----------
@@ -2004,13 +2072,14 @@ class Handler(BaseHTTPRequestHandler):
             html = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NetPulse API — Swagger UI</title>
+<link rel="stylesheet" href="/vendor/swagger-ui/swagger-ui.css">
 <style>html,body,#swagger { height:100%; margin:0 } body { background:#fafafa }</style>
-<link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css">
 </head><body><div id="swagger"></div>
-<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script src="/vendor/swagger-ui/swagger-ui-bundle.js"></script>
+<script src="/vendor/swagger-ui/swagger-ui-standalone-preset.js"></script>
 <script>
 new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
-  presets:[SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+  presets:[SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
   layout:'BaseLayout', displayRequestDuration:true });
 </script></body></html>"""
             self.send_response(200)
@@ -2074,6 +2143,11 @@ new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
             if not handler_name:
                 self._send_json({"error": "unknown endpoint"}, 404)
                 return
+            if name in VIEWER_READ_DENIED:
+                ident = self._identity(qs)
+                if ident and ident[1] == "viewer":
+                    self._send_json({"error": "forbidden: недостаточно прав для просмотра"}, 403)
+                    return
             try:
                 result = getattr(self.api, handler_name)(qs)
                 if isinstance(result, tuple):

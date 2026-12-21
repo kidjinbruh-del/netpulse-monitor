@@ -7,33 +7,60 @@ sysUpTime, sysContact, sysLocation, ifNumber. Классификация уст�
 WinRM отвечает -> pc (ставит сторож).
 """
 
+import asyncio
 import json
 import logging
+import warnings
 
+# SNMPv3 опционален: SNMPv2c работает на stdlib. Официальный пакет pysnmp 7.x
+# использует asyncio-hlapi; старый pysnmp-lextudio 6.x поддерживается как fallback,
+# а его предупреждение о deprecated подавляется только на время импорта.
 try:
-    from pysnmp.hlapi import (CommunityData, ContextData, ObjectIdentity,
-                              ObjectType, SnmpEngine, UdpTransportTarget,
-                              UsmUserData, getCmd, usmHMACSHAAuthProtocol,
-                              usmAesCfb128Protocol)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        from pysnmp.hlapi import asyncio as _pysnmp_asyncio
+    CommunityData = _pysnmp_asyncio.CommunityData
+    ContextData = _pysnmp_asyncio.ContextData
+    ObjectIdentity = _pysnmp_asyncio.ObjectIdentity
+    ObjectType = _pysnmp_asyncio.ObjectType
+    SnmpEngine = _pysnmp_asyncio.SnmpEngine
+    UdpTransportTarget = _pysnmp_asyncio.UdpTransportTarget
+    UsmUserData = _pysnmp_asyncio.UsmUserData
+    usmHMACSHAAuthProtocol = _pysnmp_asyncio.usmHMACSHAAuthProtocol
+    usmAesCfb128Protocol = _pysnmp_asyncio.usmAesCfb128Protocol
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        getCmd = getattr(_pysnmp_asyncio, "get_cmd", None) or _pysnmp_asyncio.getCmd
 except Exception:
     CommunityData = ContextData = ObjectIdentity = ObjectType = SnmpEngine = None
     UdpTransportTarget = UsmUserData = getCmd = None
+    usmHMACSHAAuthProtocol = usmAesCfb128Protocol = None
 
 
 def snmp_get_v3(ip, username, auth_key=None, priv_key=None,
                  auth_protocol="sha", priv_protocol="aes", timeout=2.0):
     """SNMPv3 USM: auth/priv опциональны. Возвращает (oid, value) или (None, error)."""
-    if getCmd is None:
+    if getCmd is None or UsmUserData is None or SnmpEngine is None:
         raise RuntimeError("pysnmp is not installed")
     auth = usmHMACSHAAuthProtocol if auth_protocol.lower() == "sha" else None
     priv = usmAesCfb128Protocol if priv_key else None
-    user = UsmUserData(username, auth_key, priv_key,
-                       authProtocol=auth, privProtocol=priv)
-    engine = SnmpEngine()
-    transport = UdpTransportTarget((ip, 161), timeout=timeout)
-    iterator = getCmd(engine, user, transport, ContextData(),
-                      ObjectType(ObjectIdentity("1.3.6.1.2.1.1.5.0")))
-    error_indication, error_status, error_index, var_binds = next(iterator)
+
+    async def query():
+        user = UsmUserData(username, auth_key, priv_key,
+                           authProtocol=auth, privProtocol=priv)
+        engine = SnmpEngine()
+        create = getattr(UdpTransportTarget, "create", None)
+        if create is not None:
+            transport = await create((ip, 161), timeout=timeout)
+        else:
+            transport = UdpTransportTarget((ip, 161), timeout=timeout)
+        return await getCmd(engine, user, transport, ContextData(),
+                            ObjectType(ObjectIdentity("1.3.6.1.2.1.1.5.0")))
+
+    try:
+        error_indication, error_status, error_index, var_binds = asyncio.run(query())
+    except Exception as error:
+        return None, str(error)
     if error_indication:
         return None, str(error_indication)
     if error_status:
