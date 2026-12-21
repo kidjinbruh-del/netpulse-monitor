@@ -128,6 +128,22 @@ function timeAgo(ts) {
 
 /* ================= графики ================= */
 
+function professionalIcon(name) {
+  const allowed = {network:"i-globe", activity:"i-dash", clock:"i-clock", server:"i-server",
+                   signal:"i-route", chip:"i-chip", check:"i-check", document:"i-doc",
+                   monitor:"i-lan", shield:"i-shield", globe:"i-globe", bolt:"i-zap",
+                   speed:"i-up", ping:"i-route", jitter:"i-clock"};
+  if (!name || !allowed[name]) return "";
+  const icon = allowed[name];
+  return `<svg class="pro-icon" aria-hidden="true"><use href="#${icon}"/></svg>`;
+}
+function svgIcon(id, cls = "ic sm") {
+  const allowed = new Set(["i-apps","i-bell","i-block","i-capture","i-check","i-chip","i-clock",
+    "i-dash","i-doc","i-down","i-gear","i-globe","i-lan","i-lock","i-logo","i-play","i-refresh",
+    "i-route","i-search","i-server","i-shield","i-stop","i-up","i-warn","i-x","i-zap"]);
+  if (!allowed.has(id)) return "";
+  return `<svg class="${cls}" aria-hidden="true"><use href="#${id}"/></svg>`;
+}
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
 }
@@ -484,7 +500,7 @@ const UI = {
   async loadWhoami() {
     try {
       const u = await apiGet("whoami");
-      $("whoami").textContent = "👤 " + (u.user || "?") +
+      $("whoami").textContent = (u.user || "?") +
         (u.auth_enabled ? "" : " · локальный режим");
     } catch (e) { void e; }
   },
@@ -525,8 +541,8 @@ const UI = {
     if (pill) {
       pill.querySelector(".dot").style.background =
         snap.mode.admin ? cssVar("--cyan") : cssVar("--accent");
-      pill.innerHTML = `<span class="dot"></span><b>${modeNames[snap.mode.traffic] || ""}</b>` +
-        (snap.mode.admin ? " admin" : "");
+      pill.innerHTML = `<span class="dot"></span><b>Работает</b>` +
+        `<span class="muted"> · live monitoring</span>`;
     }
 
     $("ss-total-down").textContent = fmtMB(snap.total_down_mb) + " MB";
@@ -1095,18 +1111,44 @@ const UI = {
 
       const feed = $("ai-anomaly-feed");
       feed.className = "feed";
-      feed.innerHTML = d.anomalies.length ? d.anomalies.map(a => {
+      const filter = this._aiFilter || "all";
+      const recent = !!this._aiRecent;
+      const cutoff = Date.now() - 15 * 60 * 1000;
+      const icons = { speed: "speed", down_kbps: "speed", up_kbps: "speed",
+                      ping_ms: "ping", jitter: "jitter" };
+      let list = (d.anomalies || []).slice();
+      if (filter !== "all") list = list.filter(a =>
+        Object.keys(a.features || {}).some(k => k === filter || k.includes(filter)));
+      if (recent) list = list.filter(a => {
+        const ts = Date.parse(a.timestamp);
+        return Number.isFinite(ts) && ts >= cutoff;
+      });
+      feed.innerHTML = list.length ? list.map(a => {
         const conf = a.confidence || 0;
         const f = a.features || {};
+        const badge = Object.entries(f).map(([k, v]) => {
+          const icon = icons[k] || (k.includes("ping") ? "ping" :
+                       k.includes("speed") || k.includes("bytes") ? "speed" : "");
+          return `${professionalIcon(icon)} ${esc(k)}: ${fmtNum(v)}`;
+        }).join(" · ");
         return `<div class="feed-item unread">
           <div class="fi-head"><span class="fi-type chip ${conf > 0.8 ? "CRITICAL" : "WARN"}">аномалия ${(conf * 100).toFixed(0)}%</span>
             <time class="time-stamp">${esc(String(a.timestamp).slice(11, 19))}</time></div>
-          <div class="fi-body mono">${Object.entries(f).map(([k, v]) =>
-            `${k}: ${fmtNum(v)}`).join(" · ")}</div></div>`;
-      }).join("") : "";
+          <div class="fi-body mono">${badge}</div></div>`;
+      }).join("") : `<div class="empty-state">${professionalIcon("shield")}<b>Аномалий нет</b><small>За выбранный фильтр аномалий не обнаружено</small></div>`;
     } catch (e) { void e; }
   },
+  setAiFilter(value) {
+    this._aiFilter = value;
+    this.loadAI();
+  },
+  toggleAiRecent() {
+    this._aiRecent = !this._aiRecent;
+    this.loadAI();
+  },
   async aiTrain() {
+    if ($("ai-model") && $("ai-model").textContent === "обучена" &&
+        !confirm("Вы уверены, что хотите переобучить модель? Это займёт время.")) return;
     $("ai-train-status").textContent = "Обучение на истории из БД…";
     try {
       const r = await apiPost("aitrain");
@@ -1184,7 +1226,7 @@ const UI = {
           <td>${esc(e.user_name || e.host || "")}</td>
           <td>${esc(e.text)}</td>
           <td class="mono">${e.minutes ? e.minutes : ""}</td>
-          <td><button class="mini-btn" title="удалить" onclick="UI.journalDel(${e.id})">✕</button></td>
+          <td><button class="mini-btn" title="Удалить запись" aria-label="Удалить запись" onclick="UI.journalDel(${e.id})">${svgIcon("i-x")}</button></td>
         </tr>`).join("") : `<tr><td colspan="6" class="muted">Пока пусто — добавьте первую запись</td></tr>`;
       this.loadJournalReport();
       this.loadPlanner();
@@ -1255,7 +1297,7 @@ const UI = {
               <td>${esc(m.name)}</td>
               <td class="mono">${esc(m.ip || "")}</td>
               <td class="muted">${esc((m.os || "").slice(0, 28))}</td>
-              <td>${m.online ? "🟢" : "🔴"}</td>
+              <td>${m.online ? '<span class="ok-dot"></span>в сети' : '<span class="off-dot"></span>офлайн'}</td>
               <td><span style="color:${color};font-weight:600">${score}</span></td>
               <td class="muted">${esc(String(m.last_seen || "").slice(5, 16).replace("T", " "))}</td>
             </tr>`;
@@ -1364,8 +1406,28 @@ const UI = {
       $("infra-status").textContent = d.gateway
         ? `Шлюз по умолчанию: ${d.gateway} · community: "${d.community}" · машин: ${d.devices.length}`
         : `Шлюз не определён · машин: ${d.devices.length}`;
-      $("infra-table").querySelector("tbody").innerHTML = d.devices.length
-        ? d.devices.map(m => {
+      this._infra = d.devices || [];
+      this._infraSort = this._infraSort || null;
+      this.renderInfraTable();
+      return;
+    } catch (e) { toast(String(e), true); }
+  },
+  sortInfra(key) {
+    this._infraSort = this._infraSort && this._infraSort.key === key
+      ? { key, asc: !this._infraSort.asc } : { key, asc: true };
+    this.renderInfraTable();
+  },
+  renderInfraTable() {
+    try {
+      const d = this._infra || [];
+      $("infra-table").querySelector("tbody").innerHTML = d.length
+        ? (() => {
+            let rows = d.slice();
+            if (this._infraSort) {
+              const k = this._infraSort.key, asc = this._infraSort.asc;
+              rows.sort((a, b) => String(a[k] ?? "").localeCompare(String(b[k] ?? ""), undefined, { numeric: true }) * (asc ? 1 : -1));
+            }
+            return rows.map(m => {
             const t = m.dtype || "unknown";
             return `<tr>
               <td>${esc(m.name)}${m.alias ? ` <span class="muted">(${esc(m.alias)})</span>` : ""}</td>
@@ -1378,28 +1440,36 @@ const UI = {
               <td>${esc(m.sys_name || "—")}</td>
               <td class="muted">${esc((m.sys_descr || "—").slice(0, 60))}</td>
               <td class="mono">${m.uptime_h != null ? m.uptime_h + " ч" : "—"}</td>
-              <td>${m.online ? "🟢" : "🔴"}</td>
+              <td>${m.online ? '<span class="ok-dot"></span>в сети' : '<span class="off-dot"></span>офлайн'}</td>
               <td>${(m.dtype === "router" || m.dtype === "switch" || m.dtype === "infra") && m.ip
-                    ? `<a class="mini-btn" href="http://${esc(m.ip)}" target="_blank" title="Веб-интерфейс устройства">🌐</a>` : ""}</td>
+                    ? `<a class="mini-btn" href="http://${esc(m.ip)}" target="_blank" title="Веб-интерфейс устройства" aria-label="Веб-интерфейс устройства">${svgIcon("i-globe")}</a>` : ""}</td>
             </tr>`;
-          }).join("")
+            }).join("");
+          })()
         : `<tr><td colspan="9" class="muted">Пусто — нажмите «Опросить»</td></tr>`;
     } catch (e) { toast(String(e), true); }
   },
   async infraScan() {
     const btn = $("infra-scan-btn");
     btn.disabled = true;
+    btn.classList.add("busy");
     const community = $("infra-community").value.trim() || "public";
     try {
+      $("infra-status").textContent = "Опрос выполняется…";
       const r = await apiPost("infrascan", { community });
       const alive = (r.devices || []).filter(x => x.alive).length;
       const snmp = (r.devices || []).filter(x => x.snmp).length;
       $("infra-status").textContent =
         `Опрос завершён: живы ${alive}/${r.devices?.length ?? 0}, SNMP ответили ${snmp}`;
-      this.loadInfra();
-      Topology.load();
-    } catch (e) { toast(String(e), true); }
-    btn.disabled = false;
+      await this.loadInfra();
+      await Topology.load();
+    } catch (e) {
+      $("infra-status").textContent = "Ошибка опроса: " + String(e);
+      toast(String(e), true);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove("busy");
+    }
   },
   async loadRouters() {
     try {
@@ -1459,12 +1529,18 @@ const UI = {
              <a class="btn ghost" href="${rdpUrl}${Auth.suffix(rdpUrl)}">RDP</a>
              ${isSelf ? "" : `<button class="btn ghost" onclick="UI.wakeCur()">WoL</button>`}
              <button class="btn ghost" onclick="UI.pingCur()">Ping</button>
-             <button class="mini-btn" onclick="document.getElementById('park-detail').classList.add('hidden')">✕</button>
+             <button class="btn ghost" onclick="UI.traceCur()">Traceroute</button>
+             <button class="mini-btn" title="Закрыть" aria-label="Закрыть карточку" onclick="document.getElementById('park-detail').classList.add('hidden')">${svgIcon("i-x")}</button>
            </span>
          </div>
          <div class="muted">${esc(d.os || "")} · ${esc(d.ip || "ip?")} ·
            ${d.online ? "в сети" : "офлайн"} · карма <span style="color:${color}"><b>${score}</b></span></div>` +
         (d.cpu ? `<div class="muted">CPU: ${esc(d.cpu)}${d.ram_gb ? " · RAM: " + esc(d.ram_gb) + " GB" : ""}</div>` : "");
+      const hist5 = (this.stateHistory || []).slice(-150);
+      if (hist5.length >= 2) {
+        html += `<div class="muted">Трафик за 5 мин ↓ ${this.sparkline(hist5.map(x => x.down_kbps || 0))}` +
+                ` ↑ ${this.sparkline(hist5.map(x => x.up_kbps || 0))}</div>`;
+      }
       if (d.karma_hist && d.karma_hist.length >= 2) {
         html += `<div class="muted">Карма (динамика): ${this.sparkline(d.karma_hist)}
                  <span class="mono">${Math.min(...d.karma_hist)}…${Math.max(...d.karma_hist)}</span></div>`;
@@ -1483,6 +1559,25 @@ const UI = {
     const span = (mx - mn) || 1;
     return `<span class="mono" style="letter-spacing:1px">${values.map(v =>
       chars[Math.round((v - mn) / span * 7)]).join("")}</span>`;
+  },
+  async traceCur() {
+    if (!this._curHost) return;
+    const target = encodeURIComponent(this._curHost.ip || this._curHost.name);
+    let out = $("card-ping-out");
+    if (!out) {
+      out = document.createElement("div");
+      out.id = "card-ping-out";
+      out.className = "result-box mono";
+      $("park-detail").appendChild(out);
+    }
+    out.textContent = "Traceroute…";
+    try {
+      const r = await apiGet(`trace?target=${target}`);
+      const hops = r.hops || [];
+      out.innerHTML = hops.length
+        ? hops.map(h => esc(`${h.hop || ""}  ${h.ip || ""}  ${h.ms ?? ""} ms`)).join("<br>")
+        : esc(JSON.stringify(r));
+    } catch (e) { out.textContent = String(e); }
   },
   async wakeCur() {
     if (!this._curHost) return;
@@ -1680,7 +1775,7 @@ const UI = {
       });
       const hostSaved = $("set-web-host").value.trim() || "127.0.0.1";
       const needRestart = !["127.0.0.1", "localhost"].includes(hostSaved)
-        ? "<br>⚠️ web_host изменён — перезапустите задачу NetPulse (schtasks /End + /Run)"
+        ? "<br>Внимание: web_host изменён — перезапустите задачу NetPulse (schtasks /End + /Run)"
         : "";
       $("settings-status").innerHTML =
         `Сохранено и применено (${new Date().toLocaleTimeString("ru-RU")})${needRestart}`;
@@ -1733,7 +1828,21 @@ const UI = {
   },
 
   /* ---------- sysadmin ---------- */
+  showSkeleton(id) {
+    const el = $(id);
+    if (el) el.innerHTML = "<div class='skeleton'>" +
+      "<div class='skeleton-line'></div><div class='skeleton-line w70'></div>" +
+      "<div class='skeleton-line w45'></div></div>";
+  },
+  emptyState(id, icon, title, hint, extra = "") {
+    const el = $(id);
+    if (el) el.innerHTML = `<div class="empty-state ${extra}">` +
+      `<span class="empty-icon">${icon}</span><b>${esc(title)}</b>` +
+      (hint ? `<small>${esc(hint)}</small>` : "") + `</div>`;
+  },
   async loadSysadmin() {
+    for (const id of ["sla-box","ram-box","l2-box","geo-box","pxm-box",
+                      "mtrhist-box","cve-box","audit-box"]) this.showSkeleton(id);
     this.refreshSla();
     this.refreshRam();
     this.refreshL2();
@@ -1748,7 +1857,7 @@ const UI = {
       const r = await apiGet("sla?days=30");
       const box = $("sla-box");
       const d = r.devices || [];
-      if (!d.length) { box.innerHTML = "<span class='muted'>нет данных о хостах</span>"; return; }
+      if (!d.length) { this.emptyState("sla-box", professionalIcon("clock"), "Ожидание сбора статистики", "Нужно минимум 24 часа наблюдений за хостами — затем здесь появится SLA."); return; }
       const tr = (x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.ip||"")}</td>` +
         `<td>${(x.sla? x.sla.toFixed(2) : "—")}%</td><td>${x.offline ?? 0}</td>` +
         `<td>${x.up ?? 0}</td><td>${x.total ?? 0}</td></tr>`;
@@ -1764,7 +1873,9 @@ const UI = {
         `<p>Текущее: <b>${r.last_pct ?? "—"}%</b>${r.slope_pct_pt != null ? ` (тренд ${r.slope_pct_pt >= 0 ? "+" : ""}${r.slope_pct_pt}/мин)` : ""}</p>` +
         `<p>Прогноз: ${r.days_left != null ? `<b>${r.days_left}</b> дней до 95%<br>(точка: ${r.horizon_days != null ? r.horizon_days : "—"} дн.)`
           : (r.slope_pct_pt ? r.slope_pct_pt >= 0 ? "<span class='ok'>не предвидится</span>" : "<span class='ok'>память освобождается</span>" : "<span class='muted'>нет истории</span>")}</p>` +
-        `<p class="muted">модель: наименьшие квадраты, последние ${r.n_points ?? 0} точек</p>`;
+        ((r.n_points ?? 0) >= 3
+          ? `<p class="muted">модель: наименьшие квадраты, последние ${r.n_points} точек</p>`
+          : `<p class="muted">Недостаточно данных для прогноза (нужно 3+ точки)</p>`);
     } catch (e) { $("ram-box").textContent = String(e); }
   },
   async refreshL2() {
@@ -1773,7 +1884,7 @@ const UI = {
       const box = $("l2-box");
       const ports = r.ports || [];
       if (!ports.length) {
-        box.innerHTML = "<span class='muted'>L2-карта не заполнена. Убедитесь, что настроен SNMP (community) на коммутаторах, и нажмите «Опрос».</span>";
+        this.emptyState("l2-box", professionalIcon("lan"), "Ожидание данных L2", "Настройте SNMP community на коммутаторах и нажмите «Опрос».");
         return;
       }
       const tr = (p) => `<tr><td class='mono'>${esc(p.mac||"")}</td><td>${esc(p.port||"")}</td><td>${esc(p.switch||"")}</td><td>${esc(p.mapped||"")}</td></tr>`;
@@ -1786,7 +1897,7 @@ const UI = {
       const r = await apiGet("geomap?limit=150");
       const box = $("geo-box");
       const cc = r.countries || [];
-      if (!cc.length) { box.innerHTML = "<span class='muted'>нет гео-данных (нет атак извне за период)</span>"; return; }
+      if (!cc.length) { this.emptyState("geo-box", professionalIcon("globe"), "Атак не обнаружено", "Внешних атак за выбранный период не зафиксировано.", "geo-empty world-map"); return; }
       const bar = (c) => `<div class="geo-row"><span class="geo-flag">${c.flag||""}</span>` +
         `<span>${esc(c.country)}</span><span class="geo-bar"><i style="width:${Math.min(100, (c.n/cc[0].n)*100)}%"></i></span>` +
         `<b>${c.n}</b></div>`;
@@ -1800,7 +1911,7 @@ const UI = {
       const box = $("pxm-box");
       $("pxm-ts").textContent = r.fetched ? "снимок: " + r.last_update : (r.enabled ? (r.error||"нет снимка — нажмите «Опрос»") : "PVE не настроен (config proxmox)");
       const nodes = r.nodes || [];
-      if (!nodes.length) { box.innerHTML = "<span class='muted'>нет узлов</span>"; return; }
+      if (!nodes.length) { this.emptyState("pxm-box", professionalIcon("server"), "Не настроено", r.enabled ? "Проверьте подключение Proxmox и нажмите «Опрос»." : "Укажите proxmox в config.json."); return; }
       const tr = (n) => `<tr><td>${esc(n.node)}</td><td>${n.cpu_status}</td><td>${n.cpu || "—"}%</td><td>${n.mem || "—"}%</td><td>${n.uptime}</td></tr>`;
       box.innerHTML = `<table><thead><tr><th>Узел</th><th>Статус</th><th>CPU</th><th>RAM</th><th>Uptime</th></tr></thead>` +
         `<tbody>${nodes.map(tr).join("")}</tbody></table>` +
@@ -1812,7 +1923,7 @@ const UI = {
       const r = await apiGet("mtrhistory?hours=24");
       const box = $("mtrhist-box");
       const entries = r.entries || [];
-      if (!entries.length) { box.innerHTML = "<span class='muted'>ещё нет снимков MTR</span>"; return; }
+      if (!entries.length) { this.emptyState("mtrhist-box", professionalIcon("route"), "Ожидание данных", "Появятся после первого MTR-опроса по расписанию."); return; }
       const tr = (x) => `<tr><td class='mono'>${esc(x.target)}</td><td>${esc(x.ts||"")}</td><td>${x.hops}</td><td>${x.loss}%</td><td>${x.avg_ms ?? "—"}</td></tr>`;
       box.innerHTML = `<table><thead><tr><th>Цель</th><th>Время</th><th>Хопов</th><th>Потери</th><th>Средний, ms</th></tr></thead>` +
         `<tbody>${entries.slice(-60).map(tr).join("")}</tbody></table>`;
@@ -1843,8 +1954,8 @@ const UI = {
       const r = await apiGet("audit?limit=100");
       const box = $("audit-box");
       const rows = r.entries || [];
-      if (!rows.length) { box.innerHTML = "<span class='muted'>журнал изменений пуст</span>"; return; }
-      const tr = (x) => `<tr><td class='mono'>${esc(x[0]||"")}</td><td>${esc(x[1]||"")}</td><td class='mono'>${esc(x[3]||"")}</td><td>${x[4]==200?"<span class='ok'>ok</span>":"<span class='warn'>"+x[4]+"</span>"}</td></tr>`;
+      if (!rows.length) { this.emptyState("audit-box", professionalIcon("document"), "Ожидание событий", "Изменения настроек появятся здесь после первых действий."); return; }
+      const tr = (x) => `<tr><td class='mono'>${esc(x.timestamp||"")}</td><td>${esc(x.user||"")}</td><td class='mono'>${esc(x.action||"")}</td><td>${x.status==200?"<span class='ok'>ok</span>":"<span class='warn'>"+esc(String(x.status ?? ""))+"</span>"}</td></tr>`;
       box.innerHTML = `<table><thead><tr><th>Время</th><th>Пользователь</th><th>Действие</th><th>Статус</th></tr></thead>` +
         `<tbody>${rows.map(tr).join("")}</tbody></table>`;
     } catch (e) { $("audit-box").textContent = String(e); }
@@ -1855,26 +1966,72 @@ const UI = {
     button.disabled = true;
     const message = $("cluster-message");
     const data = $("cluster-data");
+    const setup = $("cluster-setup");
     try {
       const state = await apiGet("clusterstatus");
-      data.hidden = !state.configured;
       if (!state.configured) {
-        message.textContent = "Кластер не настроен для этого экземпляра NetPulse.";
+        data.hidden = true;
+        setup.hidden = false;
+        delete message.dataset.state;
+        message.textContent = state.message || "Кластер не настроен для этого экземпляра NetPulse.";
+        const variables = Object.entries(state.setup || {});
+        setup.innerHTML = `<div class="empty-state cluster-empty">` +
+          `<span class="empty-icon">${professionalIcon("server")}</span>` +
+          `<b>Кластер не настроен</b>` +
+          `<small>Задайте переменные окружения и перезапустите NetPulse.</small>` +
+          (variables.length
+            ? `<dl class="cluster-setup-list">${variables.map(([name, hint]) =>
+                `<div><dt><code>${esc(name)}</code></dt><dd>${esc(hint)}</dd></div>`).join("")}</dl>`
+            : "") +
+          `</div>`;
         return;
       }
-      message.textContent = state.quorum ? "Кворум подтверждён" : "Кворум журнала недоступен";
-      $("cluster-quorum").textContent = state.quorum ? "Доступен" : "Недоступен";
+      setup.hidden = true;
+      setup.textContent = "";
+      data.hidden = false;
+      const quorum = state.quorum === true;
+      const degraded = state.state === "degraded";
+      message.dataset.state = quorum ? "ok" : "warning";
+      message.textContent = quorum
+        ? "Кворум подтверждён"
+        : (degraded ? "Кластер в деградированном режиме: кворум журнала недоступен" : "Кворум журнала недоступен");
+      const quorumCell = $("cluster-quorum");
+      quorumCell.textContent = quorum ? "Доступен" : "Недоступен";
+      quorumCell.dataset.state = quorum ? "ok" : "warning";
       $("cluster-leader").textContent = state.leader || "Не подтверждён";
-      $("cluster-source").textContent = {primary:"Основной", standby:"Резервный"}[state.telemetry] || "Нет свежих данных";
+      $("cluster-source").textContent = {primary: "Основной", standby: "Резервный"}[state.telemetry] || "Нет свежих данных";
+      const gateways = Array.isArray(state.gateways) ? state.gateways : [];
+      const gatewayCount = state.gateway_count ?? gateways.length;
+      const gw = $("cluster-gateways");
+      gw.textContent = gatewayCount ? String(gatewayCount) : "—";
+      gw.title = gateways.join(", ");
+      const checked = state.checked_at ? new Date(state.checked_at) : new Date();
+      $("cluster-checked").textContent = isNaN(checked.getTime())
+        ? String(state.checked_at || "—")
+        : checked.toLocaleTimeString("ru-RU");
+      $("cluster-latency").textContent = Number.isFinite(state.latency_ms)
+        ? state.latency_ms + " мс"
+        : "—";
       const nodes = Array.isArray(state.nodes) ? state.nodes : [];
-      $("cluster-nodes").innerHTML = nodes.map(node => '<tr><td>' + esc(node.id) +
-        '</td><td>' + (node.reachable ? "Доступен" : "Нет ответа") + '</td><td>' +
-        (node.id === state.leader ? "Лидер" : "Голосующий узел") + '</td></tr>').join("");
+      $("cluster-nodes").innerHTML = nodes.length
+        ? nodes.map(node => {
+            const id = esc(node.id ?? "?");
+            const reachable = node.reachable === true;
+            const status = reachable
+              ? '<span class="ok-dot" aria-hidden="true"></span>Доступен'
+              : '<span class="off-dot" aria-hidden="true"></span>Нет ответа';
+            const role = node.id === state.leader ? "Лидер" : "Голосующий узел";
+            return `<tr><td>${id}</td><td>${status}</td><td>${esc(role)}</td></tr>`;
+          }).join("")
+        : '<tr><td colspan="3" class="muted">Шлюз не сообщил состав голосующих узлов</td></tr>';
     } catch (error) {
+      setup.hidden = true;
+      setup.textContent = "";
+      data.hidden = true;
+      message.dataset.state = "error";
       message.textContent = error.detail
         ? "Кластер: " + error.detail
         : "Не удалось получить состояние кластера. Повторите обновление.";
-      data.hidden = true;
       if (error instanceof UnauthorizedError) this.showLogin();
     } finally {
       button.disabled = false;

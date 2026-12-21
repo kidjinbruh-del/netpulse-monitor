@@ -164,6 +164,23 @@ nav { padding: 4px 10px; flex: 1; overflow-y: auto; }
 
 .chart-card canvas { width: 100%; display: block; }
 
+/* Пустые состояния и скелетоны */
+.skeleton { padding: 4px 0; }
+.skeleton-line { height: 12px; margin: 9px 0; border-radius: var(--r-sm);
+  background: linear-gradient(90deg, var(--panel2) 25%, var(--border-soft) 50%, var(--panel2) 75%);
+  background-size: 200% 100%; animation: np-shimmer 1.4s linear infinite; }
+.skeleton-line.w70 { width: 70%; } .skeleton-line.w45 { width: 45%; }
+@keyframes np-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+.feed-filter { display:flex; gap:14px; align-items:center; flex-wrap:wrap;
+  margin: 4px 0 10px; font-size: 11.5px; color: var(--muted); }
+.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; min-height: 92px; text-align: center; color: var(--muted); padding: 14px 8px; }
+.empty-state .empty-icon, .empty-state .empty-icon-svg { font-size: 26px; opacity: .55; }
+.empty-state b { color: var(--text); font-size: 12.5px; font-weight: 600; }
+.empty-state small { font-size: 11px; line-height: 1.45; max-width: 320px; }
+.geo-empty { border: 1px dashed var(--border); border-radius: var(--r-md); background: var(--panel2); }
+.world-map { font-size: 44px; filter: grayscale(1); opacity: .35; line-height: 1; }
+
 /* История: графики на всю ширину карточки + подписи и подсказки */
 .chart-wrap { position: relative; width: 100%; }
 .chart-wrap canvas { width: 100%; display: block; }
@@ -190,6 +207,9 @@ nav { padding: 4px 10px; flex: 1; overflow-y: auto; }
 .tbl td { padding: 7px 8px; border-bottom: 1px solid var(--border-soft); }
 .tbl tr:last-child td { border-bottom: none; }
 .tbl tbody tr:hover td { background: var(--panel2); }
+.tbl tbody tr:nth-child(even) td { background: rgba(255,255,255,.025); }
+.tbl thead th[data-sort] { cursor: pointer; user-select: none; }
+.tbl thead th[data-sort]:hover { color: var(--accent); }
 .chip { display: inline-block; font-size: 10px; font-weight: 700; border-radius: 6px;
         padding: 2px 8px; letter-spacing: .05em; text-transform: uppercase; }
 .chip.CRITICAL, .chip.PORT_SCAN, .chip.SUSPICIOUS_CONN { background: rgba(255,92,116,.14); color: var(--danger); }
@@ -201,6 +221,10 @@ nav { padding: 4px 10px; flex: 1; overflow-y: auto; }
 .new-badge { color: var(--amber); font-size: 10px; font-weight: 700; letter-spacing: .06em; }
 .inline-check { font-size: 11.5px; color: var(--muted); margin-left: 4px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .chips-row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+
+.pro-icon { width:14px; height:14px; margin-right:5px; vertical-align:-3px;
+            stroke:currentColor; fill:none; display:inline-block; }
+.fi-body .pro-icon { width:13px; height:13px; }
 
 /* ---------- контролы ---------- */
 .row { display: flex; gap: 9px; margin-bottom: 12px; align-items: center; flex-wrap: wrap; }
@@ -381,6 +405,14 @@ button, .btn { min-height: 36px; }
 .cluster-facts { display:flex; flex-wrap:wrap; align-items:flex-start; gap:20px; margin:16px 0; }
 .cluster-facts dt { color:var(--muted); font-size:.875rem; }
 .cluster-facts dd { margin:4px 0 0; font-weight:650; }
+.cluster-facts dd[data-state="ok"], #cluster-message[data-state="ok"] { color:var(--cyan); }
+.cluster-facts dd[data-state="warning"], #cluster-message[data-state="warning"] { color:var(--amber); }
+#cluster-message[data-state="error"] { color:var(--danger); }
+.cluster-setup { margin:12px 0; }
+.cluster-setup .empty-state { align-items:flex-start; text-align:left; padding:14px; }
+.cluster-setup-list { display:grid; gap:8px; margin-top:10px; max-width:720px; }
+.cluster-setup-list code { color:var(--text); font-family:ui-monospace,Consolas,monospace; }
+.cluster-setup-list dd { margin:2px 0 0; color:var(--muted); font-size:.8125rem; line-height:1.4; }
 @media(max-width:740px) { .topology-workspace { grid-template-columns:minmax(0,1fr); } }
 @media(max-width:540px) {
   .topology-filters { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -394,4 +426,17 @@ button, .btn { min-height: 36px; }
   #view-infra.active .topology-workspace { display:block; }
   #view-infra.active .topology-list { max-height:none;overflow:visible; }
   #view-infra.active .topology-card { --text:#17241b;--muted:#405047;--active:#f1f4f1;--bg2:#fff;--panel:#fff;--panel2:#f4f4f4;--cyan:#245c38;--danger:#85211c;--amber:#6a4a1f;color:var(--text); }
+}
+
+/* Общие состояния загрузки и адаптивность */
+.busy { opacity: .6; pointer-events: none; }
+.btn, .mini-btn { min-height: 30px; border-radius: var(--r-md); }
+@media (max-width: 700px) {
+  .card { padding: 10px; }
+  .card-title { flex-wrap: wrap; gap: 6px; }
+  .tbl { font-size: 11px; }
+  .tbl th, .tbl td { padding: 5px 6px; white-space: nowrap; }
+  .tbl-wrap { overflow-x: auto; }
+  .chart-wrap canvas { height: 200px !important; }
+  .btn, .mini-btn { min-height: 34px; }
 }

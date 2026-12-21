@@ -7,13 +7,15 @@ runbook (выполнение кнопок), backup (проверки бэкап
 import logging
 from datetime import datetime
 
+from core import DatabaseManager
+
 from .cluster_journal import JournalGateway, JournalUnavailable
 
 logger = logging.getLogger(__name__)
 
 
 def _now_iso():
-    return datetime.now().isoformat()
+    return DatabaseManager.now_utc().isoformat()
 
 
 class WorkJournal:
@@ -109,45 +111,46 @@ class WorkJournal:
             days = 30
         if self.gateway:
             return self.gateway.report(days)
+        cutoff = DatabaseManager.safe_cutoff(days=days)
         db = self.svc.db
 
         totals = db.execute(
             """SELECT COUNT(*) AS entries,
                       COALESCE(SUM(minutes), 0) AS minutes
                FROM journal
-               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')""",
-            (f"-{days}",), fetch=True) or [{}]
+               WHERE timestamp > datetime(?)""",
+            (cutoff,), fetch=True) or [{}]
         totals = totals[0]
 
         by_source = db.execute(
             """SELECT source, COUNT(*) AS n, COALESCE(SUM(minutes),0) AS minutes
                FROM journal
-               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')
-               GROUP BY source ORDER BY n DESC""", (f"-{days}",),
+               WHERE timestamp > datetime(?)
+               GROUP BY source ORDER BY n DESC""", (cutoff,),
             fetch=True) or []
 
         top_users = db.execute(
             """SELECT COALESCE(user_name,'(без имени)') AS who, COUNT(*) AS n,
                       COALESCE(SUM(minutes),0) AS minutes
                FROM journal
-               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')
+               WHERE timestamp > datetime(?)
                GROUP BY who ORDER BY minutes DESC, n DESC LIMIT 7""",
-            (f"-{days}",), fetch=True) or []
+            (cutoff,), fetch=True) or []
 
         top_hosts = db.execute(
             """SELECT COALESCE(h.name, '(не указана)') AS host,
                       COUNT(*) AS n, COALESCE(SUM(j.minutes),0) AS minutes
                FROM journal j LEFT JOIN hosts h ON h.id = j.host_id
-               WHERE datetime(j.timestamp )> datetime('now','localtime', ? || ' days')
+               WHERE j.timestamp > datetime(?)
                GROUP BY host ORDER BY n DESC LIMIT 7""",
-            (f"-{days}",), fetch=True) or []
+            (cutoff,), fetch=True) or []
 
         per_day = db.execute(
             """SELECT date(timestamp) AS day, COUNT(*) AS n,
                       COALESCE(SUM(minutes),0) AS minutes
                FROM journal
-               WHERE datetime(timestamp )> datetime('now','localtime', ? || ' days')
-               GROUP BY day ORDER BY day""", (f"-{days}",), fetch=True) or []
+               WHERE timestamp > datetime(?)
+               GROUP BY day ORDER BY day""", (cutoff,), fetch=True) or []
 
         return {
             "days": days,

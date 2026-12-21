@@ -71,6 +71,31 @@ def test_viewer_can_login_but_cannot_write():
         code, _ = _post(base+'/api/journaladd', {'text':'denied'}, {'X-Auth':'viewer-test'})
         assert code == 403
 
+
+def test_viewer_cannot_read_sensitive_get_endpoints():
+    config = {
+        'web_auth_enabled': True,
+        'web_token': 'admin-test',
+        'web_users': [
+            {'name': 'Observer', 'token': 'viewer-test', 'role': 'viewer'},
+            {'name': 'Operator', 'token': 'operator-test', 'role': 'operator'},
+        ],
+    }
+    with server(config) as (_, base):
+        for endpoint in ('settings', 'selftest', 'backuplist', 'audit?limit=10'):
+            code, body = _get(base + '/api/' + endpoint, {'X-Auth': 'viewer-test'})
+            assert code == 403, (endpoint, code, body)
+            assert 'forbidden' in body.lower()
+        for token in ('admin-test', 'operator-test'):
+            for endpoint in ('settings', 'selftest', 'backuplist', 'audit?limit=10'):
+                code, body = _get(base + '/api/' + endpoint, {'X-Auth': token})
+                assert code == 200, (token, endpoint, code, body)
+        for endpoint in ('clusterstatus', 'state', 'whoami'):
+            code, body = _get(base + '/api/' + endpoint, {'X-Auth': 'viewer-test'})
+            assert code == 200, (endpoint, code, body)
+        code, body = _get(base + '/api/whoami', {'X-Auth': 'viewer-test'})
+        assert json.loads(body)['role'] == 'viewer'
+
 def test_servers_do_not_share_auth_context():
     with server({'web_auth_enabled':True,'web_token':'first'}) as (_,first):
         with server({'web_auth_enabled':True,'web_token':'second'}) as (_,second):

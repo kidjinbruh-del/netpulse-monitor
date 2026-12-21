@@ -9,3 +9,6 @@ numpy>=1.24.0
 
 # Desktop-интерфейс (legacy, main.py)
 customtkinter>=5.2.0
+
+# SNMP v3 (optional, falls back to handcrafted v2c when unavailable)
+pysnmp>=7,<8

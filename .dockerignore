@@ -1,0 +1,38 @@
+# Git and local metadata
+.git
+.gitignore
+.github
+.env
+.env.*
+config.json
+AGENTS.md
+TASK_*.md
+
+# Python caches / virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Local data, logs and backups
+logs/
+*.log
+*.db
+*.db-shm
+*.db-wal
+backups/
+netpulse/certs/
+*.pem
+
+# Tests and build artifacts
+test-results/
+playwright-report/
+rust_cluster/target/
+rust_engine/target/
+.local-toolchain/
+node_modules/
+
+# Docker secrets
+deploy/observability/secrets/

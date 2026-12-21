@@ -103,7 +103,7 @@
         <div class="pill sys-pill" id="sys-pill" title="Процессор и память этой машины">
           <span>CPU <b id="pill-cpu">—%</b></span><span>RAM <b id="pill-mem">—%</b></span>
         </div>
-        <div class="pill" id="mode-pill" title="Режим трафика: Live=scapy, Net=psutil"><span class="dot"></span><b>…</b></div>
+        <div class="pill" id="mode-pill" title="NetPulse: мониторинг трафика и сети в реальном времени"><span class="dot"></span><b>…</b></div>
         <div class="pill quality-pill" id="quality-pill"><span class="dot"></span><span id="quality-text">—</span></div>
         <span id="connection-state" class="connection-state" role="status">Подключение…</span><div class="pill clock" id="clock">--:--:--</div>
         <button class="icon-btn" title="Отчёт TXT" onclick="window.open('/report.txt')"><svg class="ic"><use href="#i-doc"/></svg></button>
@@ -446,7 +446,7 @@
         </div>
         <div id="infra-status" class="result-box muted">Опрос: ping + SNMP v2c (sysName, sysDescr, uptime). Тип можно менять вручную — тогда автоклассификация его не тронет</div>
         <table class="tbl" id="infra-table">
-          <thead><tr><th>Устройство</th><th>IP</th><th>Тип</th><th>Вендор</th><th>SNMP имя</th><th>Описание</th><th>Аптайм</th><th>Онлайн</th><th></th></tr></thead>
+          <thead><tr><th data-sort="name" onclick="UI.sortInfra('name')">Устройство ↕</th><th data-sort="ip" onclick="UI.sortInfra('ip')">IP ↕</th><th data-sort="dtype" onclick="UI.sortInfra('dtype')">Тип ↕</th><th>Вендор</th><th>SNMP имя</th><th>Описание</th><th data-sort="uptime_h" onclick="UI.sortInfra('uptime_h')">Аптайм ↕</th><th data-sort="online" onclick="UI.sortInfra('online')">Онлайн ↕</th><th></th></tr></thead>
           <tbody></tbody></table>
       </div>
     </section>
@@ -512,7 +512,14 @@
       </div>
       <div class="card">
         <div class="card-title">Обучение и прогноз
-          <button class="btn accent right" onclick="UI.aiTrain()"><svg class="ic sm"><use href="#i-zap"/></svg>Обучить на истории</button></div>
+          <button class="btn ghost right" onclick="UI.aiTrain()"><svg class="ic sm"><use href="#i-zap"/></svg>Обучить на истории</button></div>
+        <div class="feed-filter">
+          <label>Тип: <select id="ai-filter" class="inp sel" onchange="UI.setAiFilter(this.value)">
+            <option value="all">все</option><option value="ping_ms">Ping</option>
+            <option value="speed">Speed</option><option value="jitter">Jitter</option>
+          </select></label>
+          <label class="switch-row"><input type="checkbox" id="ai-recent" onchange="UI.toggleAiRecent()"><span>только за 15 минут</span></label>
+        </div>
         <div id="ai-train-status" class="result-box muted">Фоновое дообучение каждые 5 минут</div>
       </div>
       <div class="card"><div class="card-title">Лента аномалий с объяснениями</div>
@@ -607,11 +614,15 @@
           <div><h2 id="cluster-title">Состояние кластера</h2><p class="muted" id="cluster-message" role="status">Загрузка состояния…</p></div>
           <button class="btn ghost" id="cluster-refresh" type="button" onclick="UI.loadCluster()">Обновить</button>
         </header>
+        <div id="cluster-setup" class="cluster-setup" hidden></div>
         <div id="cluster-data" hidden>
           <dl class="cluster-facts">
             <div><dt>Кворум журнала</dt><dd id="cluster-quorum">—</dd></div>
             <div><dt>Лидер записи</dt><dd id="cluster-leader">—</dd></div>
             <div><dt>Источник телеметрии</dt><dd id="cluster-source">—</dd></div>
+            <div><dt>Шлюзов настроено</dt><dd id="cluster-gateways">—</dd></div>
+            <div><dt>Проверено</dt><dd id="cluster-checked">—</dd></div>
+            <div><dt>Ответ шлюза</dt><dd id="cluster-latency">—</dd></div>
           </dl>
           <div class="table-scroll"><table class="topology-table cluster-table" aria-label="Голосующие узлы">
             <thead><tr><th scope="col">Узел</th><th scope="col">Статус</th><th scope="col">Роль</th></tr></thead>
