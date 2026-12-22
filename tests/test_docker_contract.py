@@ -21,6 +21,9 @@ def test_compose_contains_core_observability_services():
     assert "grafana:" in text
     assert "alertmanager:" in text
     assert 'NETPULSE_NO_BROWSER: "1"' in text
+    assert "tools/docker_entrypoint.py" in text
+    assert "netpulse_metrics_token" in text
+    assert "netpulse_alertmanager_token" in text
 
 
 def test_compose_secrets_are_local_gitignored_files():

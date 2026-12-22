@@ -8,6 +8,12 @@ services:
     environment:
       NETPULSE_WEB_HOST: "0.0.0.0"
       NETPULSE_NO_BROWSER: "1"
+      NP_METRICS_TOKEN_FILE: "/run/secrets/netpulse_metrics_token"
+      NP_ALERTMANAGER_TOKEN_FILE: "/run/secrets/netpulse_alertmanager_token"
+    secrets:
+      - netpulse_metrics_token
+      - netpulse_alertmanager_token
+    entrypoint: ["python", "-X", "utf8", "/app/tools/docker_entrypoint.py"]
     restart: unless-stopped
 
   prometheus:

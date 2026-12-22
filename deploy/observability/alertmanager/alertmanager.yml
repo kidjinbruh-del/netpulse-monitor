@@ -7,7 +7,7 @@ route:
 receivers:
   - name: netpulse
     webhook_configs:
-      - url: http://host.docker.internal:8770/api/alertmanager
+      - url: http://netpulse:8770/api/alertmanager
         send_resolved: true
         http_config:
           authorization:

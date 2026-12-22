@@ -187,7 +187,7 @@
       </div>
       <div class="card">
         <div class="card-title">Последние записи
-          <button class="mini-btn right" onclick="UI.loadJournal()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
+          <button class="mini-btn right" title="Обновить журнал" aria-label="Обновить журнал" onclick="UI.loadJournal()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
         </div>
         <table class="tbl" id="journal-table">
           <thead><tr><th>Время</th><th>Источник</th><th>Кто/где</th><th>Запись</th><th>Мин</th><th></th></tr></thead>
@@ -210,14 +210,14 @@
         <div class="card">
           <div class="card-title">Сетевая активность процессов
             <span class="hint">I/O-прокси включает дисковую активность</span>
-            <button class="mini-btn right" onclick="UI.loadApps()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
+            <button class="mini-btn right" title="Обновить приложения" aria-label="Обновить приложения" onclick="UI.loadApps()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
           <table class="tbl" id="apps-table">
             <thead><tr><th>Процесс</th><th>PID</th><th>Всего</th><th>Устан.</th><th>I/O KB/s</th><th></th></tr></thead>
             <tbody></tbody></table>
         </div>
         <div class="card">
           <div class="card-title">Новые подключения <span class="hint">в реальном времени</span>
-            <button class="mini-btn right" onclick="UI.loadNewConns()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
+            <button class="mini-btn right" title="Обновить новые соединения" aria-label="Обновить новые соединения" onclick="UI.loadNewConns()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
           <div id="newconn-feed" class="feed muted">пока тихо…</div>
         </div>
       </div>
@@ -228,7 +228,7 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-title">Интерфейсы
-            <button class="mini-btn right" onclick="UI.refreshInterfaces()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
+            <button class="mini-btn right" title="Обновить интерфейсы" aria-label="Обновить интерфейсы" onclick="UI.refreshInterfaces()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
           <table class="tbl mono" id="ifaces-table">
             <thead><tr><th>Имя</th><th>IP</th><th>MAC</th><th>Статус</th><th>↓ KB/s</th><th>↑ KB/s</th></tr></thead>
             <tbody></tbody></table>
@@ -236,7 +236,7 @@
         <div class="card">
           <div class="card-title">Соединения
             <label class="inline-check"><input type="checkbox" id="show-listening">слушающие</label>
-            <button class="mini-btn right" onclick="UI.refreshConns()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
+            <button class="mini-btn right" title="Обновить соединения" aria-label="Обновить соединения" onclick="UI.refreshConns()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
           <table class="tbl mono" id="conns-table">
             <thead><tr><th>Процесс</th><th>Локально</th><th>Удалённо</th><th>Статус</th><th></th></tr></thead>
             <tbody></tbody></table>
@@ -285,7 +285,7 @@
               <option value="32000000">32 MB</option></select>
             <button class="btn accent" onclick="UI.speedtest()">Download</button>
             <button class="btn" onclick="UI.speedtestUp()">Upload</button>
-            <button class="mini-btn right" onclick="UI.speedLog()"><svg class="ic sm"><use href="#i-clock"/></svg></button></div>
+            <button class="mini-btn right" title="Показать журнал замеров" aria-label="Показать журнал замеров" onclick="UI.speedLog()"><svg class="ic sm"><use href="#i-clock"/></svg></button></div>
           <div id="speedtest-result" class="result-box muted">Замер требует доступ к speed.cloudflare.com</div>
         </div>
       </div>
@@ -323,7 +323,7 @@
       </div>
       <div class="card">
         <div class="card-title">Прогноз заполнения дисков
-          <button class="mini-btn right" onclick="UI.loadPark()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
+          <button class="mini-btn right" title="Обновить список парка" aria-label="Обновить список парка" onclick="UI.loadPark()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
         </div>
         <div id="disk-fc-status" class="result-box muted">Требуется история: 2+ замера за несколько дней</div>
         <table class="tbl" id="diskfc-table">
@@ -333,7 +333,7 @@
       <div class="grid-2">
         <div class="card">
           <div class="card-title">События парка
-            <button class="mini-btn right" onclick="UI.loadPark()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
+            <button class="mini-btn right" title="Обновить список парка" aria-label="Обновить список парка" onclick="UI.loadPark()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
           </div>
           <table class="tbl" id="events-table">
             <thead><tr><th>Время</th><th>Машина</th><th>Тип</th><th>Тяжесть</th><th>Описание</th></tr></thead>
@@ -430,7 +430,7 @@
 
       <div class="card">
         <div class="card-title">Пользовательские проверки <span class="hint">custom_checks/*.py</span>
-          <button class="mini-btn right" onclick="UI.loadCustomChecks()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
+          <button class="mini-btn right" title="Обновить пользовательские проверки" aria-label="Обновить пользовательские проверки" onclick="UI.loadCustomChecks()"><svg class="ic sm"><use href="#i-refresh"/></svg></button>
         </div>
         <div id="cc-status" class="result-box muted">—</div>
         <table class="tbl" id="cc-table">
@@ -481,7 +481,7 @@
         </div>
         <div class="card">
           <div class="card-title">IDS: события обнаружений
-            <button class="mini-btn right" onclick="UI.loadIds()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
+            <button class="mini-btn right" title="Обновить события IDS" aria-label="Обновить события IDS" onclick="UI.loadIds()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
           <div id="ids-feed" class="feed muted">детекторы сканов портов и подозрительных портов активны</div>
         </div>
         <div class="card wide">
@@ -492,7 +492,7 @@
         </div>
         <div class="card wide">
           <div class="card-title">Windows Firewall — правила NetPulse
-            <button class="mini-btn right" onclick="UI.fwList()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
+            <button class="mini-btn right" title="Обновить межсетевой экран" aria-label="Обновить межсетевой экран" onclick="UI.fwList()"><svg class="ic sm"><use href="#i-refresh"/></svg></button></div>
           <div id="fw-list" class="feed muted">блокируйте IP из таблицы соединений или приложений — правила появятся здесь</div>
         </div>
       </div>

@@ -8,7 +8,7 @@ scrape_configs:
     metrics_path: /metrics
     scheme: http
     static_configs:
-      - targets: ['host.docker.internal:8770']
+      - targets: ['netpulse:8770']
     authorization:
       type: Bearer
       credentials_file: /run/secrets/netpulse_metrics_token
