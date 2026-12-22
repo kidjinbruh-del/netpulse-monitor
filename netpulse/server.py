@@ -335,6 +335,36 @@ def discard_masked(value):
     return value
 
 
+def _build_cookie(cfg, token, max_age, secure_override=None):
+    """Построить строку Set-Cookie для сессионной куки.
+
+    Флаги берутся из cfg['web_session']; secure по умолчанию False для
+    локальной разработки, True — только за TLS/TLS-terminating reverse proxy.
+    secure_override позволяет форсировать значение (используется при logout,
+    когда куку нужно удалить независимо от схемы соединения).
+    """
+    ws = (cfg or {}).get("web_session", {})
+    name = str(ws.get("cookie_name", "np_session"))
+    samesite = str(ws.get("cookie_samesite", "Lax"))
+    httponly = bool(ws.get("cookie_http_only", True))
+    path = str(ws.get("cookie_path", "/"))
+    secure = bool(ws.get("cookie_secure", False))
+    if secure_override is not None:
+        secure = secure_override
+    parts = [
+        f"{name}={token}",
+        f"Path={path}",
+        f"Max-Age={max_age}",
+    ]
+    if httponly:
+        parts.append("HttpOnly")
+    if samesite:
+        parts.append(f"SameSite={samesite}")
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
 # ================= Firewall (NetLimiter/Portmaster идея) =================
 
 class FirewallCtl:
@@ -1995,7 +2025,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- ответы ----------
 
-    def _send_json(self, obj, code=200):
+    def _send_json(self, obj, code=200, extra_headers=None):
         payload = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -2003,6 +2033,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self._cors_headers()
         self._sec()
+        if extra_headers:
+            for _k, _v in extra_headers.items():
+                self.send_header(_k, _v)
         self.end_headers()
         self.wfile.write(payload)
 
@@ -2422,9 +2455,8 @@ new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
                                      "application/json; charset=utf-8")
                     self.send_header(
                         "Set-Cookie",
-                        f"np_session={cookie_token}; HttpOnly; SameSite=Strict; "
-                        f"Max-Age={max_age}; Path=/" +
-                        ("; Secure" if isinstance(self.connection, ssl.SSLSocket) else ""))
+                        _build_cookie(cfg, cookie_token, max_age,
+                                      secure_override=bool((cfg.get("web_session") or {}).get("cookie_secure", False))))
                     self._sec()
                     payload = json.dumps({"ok": True, "user": nm, **extra},
                                          ensure_ascii=False).encode("utf-8")
@@ -2501,7 +2533,11 @@ new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
                  status_code, details))
         except Exception:
             pass
-        self._send_json(payload, status_code)
+        if is_logout:
+            self._send_json(payload, status_code,
+                            extra_headers={"Set-Cookie": _build_cookie(self.api.cfg, "", 0)})
+        else:
+            self._send_json(payload, status_code)
 
 
 def build_server(service: MonitorService, config, backup: BackupManager,

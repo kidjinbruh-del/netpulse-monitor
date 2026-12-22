@@ -170,6 +170,13 @@ DEFAULTS = {
         "enabled": False,
         "cert": "netpulse/certs/cert.pem",
         "key": "netpulse/certs/key.pem"
+    },
+    "web_session": {
+        "cookie_secure": False,      # True только за TLS/TLS-terminating reverse proxy
+        "cookie_samesite": "Lax",    # Lax = баланс безопасности и совместимости
+        "cookie_http_only": True,    # JS не читает сессионную куку
+        "cookie_path": "/",
+        "cookie_name": "np_session",
     }
 }
 
