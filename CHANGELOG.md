@@ -1,3 +1,16 @@
+## 2.10.0 — production foundations и расширение платформы
+
+- Production HTTPS через Caddy (`--profile production`): локальные сертификаты, HTTP→HTTPS redirect, HSTS и secure headers.
+- Session hardening: ротация refresh и CSRF, отзыв всех сессий, cleanup истёкших сессий.
+- Optional PostgreSQL runtime backend с dialect translation, Alembic migrations и SQLite export.
+- Redis, OTLP Collector, Kubernetes/Helm и enterprise Compose profiles.
+- Non-root Docker runtime, apt upgrade, Trivy `--ignore-unfixed`, gitleaks, pip-audit, CycloneDX SBOM в CI.
+- Постепенное разделение `server.py` на API-адаптеры: health, auth, settings, backup.
+- Вкладка «Сисадмин» переименована в «Контроль инфраструктуры» при сохранении route `sysadmin`.
+- Все 17 вкладок пересняты; IP, MAC и токены скрыты в скриншотах; удалены устаревшие mesh-скриншоты.
+- Обновлены docs: `docs/SESSIONS.md`, `docs/POSTGRES-RUNTIME.md`, `deploy/production/README.md`.
+- Исправлен CI: mobile overflow аудита и доступ Prometheus/Trivy.
+
 ## 2.9.0 — визуальная доводка и проверенные сессии
 
 - Кластер: экран показывает состояние кворума/деградации/ошибки, число шлюзов,

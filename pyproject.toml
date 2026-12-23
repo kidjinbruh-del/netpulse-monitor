@@ -1,6 +1,6 @@
 [project]
 name = "netpulse-monitor"
-version = "2.9.0"
+version = "2.10.0"
 requires-python = ">=3.12"
 description = "Local network monitoring and IT operations dashboard"
 license = "AGPL-3.0-only"
