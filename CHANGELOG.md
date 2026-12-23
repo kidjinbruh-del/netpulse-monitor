@@ -69,7 +69,16 @@
 
 ## [Unreleased]
 
+### Added
+- PostgreSQL enterprise profile and SQLite export migration contract.
+- Redis enterprise profile with Docker secret-backed password.
+- OpenTelemetry Collector profile for OTLP traces, metrics and logs.
+- Kubernetes Deployment/Service/PVC manifests and Helm chart skeleton.
+- Supply-chain CI with pip-audit, SBOM, gitleaks and Trivy.
+- Production HTTPS profile: Caddy reverse proxy, local TLS certificates, HTTP-to-HTTPS redirect, HSTS and secure proxy headers.
+
 ### Fixed
+- Session hardening: refresh and CSRF tokens rotate on refresh, old refresh tokens are invalidated, and active sessions can be revoked for the current user.
 - Сессионная авторизация завершает сквозную CSRF-интеграцию: frontend хранит и отправляет `X-CSRF-Token`, очищает access/refresh/CSRF данные при logout и обновляет CSRF-токен при refresh.
 
 ### Changed

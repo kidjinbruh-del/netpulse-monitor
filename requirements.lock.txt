@@ -1,0 +1,10 @@
+psutil==7.2.2
+scikit-learn==1.9.1
+pandas==3.1.0
+numpy==2.5.4
+customtkinter>=5.2.0
+pysnmp>=7,<8
+pytest==9.2.0
+cryptography==50.0.2
+prometheus-client==0.26.0
+PyYAML==6.0.3

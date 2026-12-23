@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: netpulse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: netpulse
+  template:
+    metadata:
+      labels:
+        app: netpulse
+    spec:
+      containers:
+        - name: netpulse
+          image: netpulse/netpulse:latest
+          ports:
+            - containerPort: 8770
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8770
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8770
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: netpulse-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: netpulse
+spec:
+  selector:
+    app: netpulse
+  ports:
+    - port: 8770
+      targetPort: 8770
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: netpulse-data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi

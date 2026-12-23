@@ -22,6 +22,8 @@ def test_compose_contains_core_observability_services():
     assert "alertmanager:" in text
     assert 'NETPULSE_NO_BROWSER: "1"' in text
     assert "tools/docker_entrypoint.py" in text
+    assert "caddy:" in text
+    assert 'profiles: [production]' in text
     assert "netpulse_metrics_token" in text
     assert "netpulse_alertmanager_token" in text
 
@@ -36,7 +38,7 @@ def test_compose_secrets_are_local_gitignored_files():
         "netpulse_metrics_token", "netpulse_alertmanager_token",
         "grafana_admin_password",
     }
-    assert set(root["secrets"]) == expected
+    assert set(root["secrets"]) >= expected
     assert set(observability["secrets"]) == expected
     for config in (root, observability):
         for secret in config["secrets"].values():
@@ -60,6 +62,98 @@ def test_compose_bind_mounts_and_configs_exist():
                     host_path = mount.split(":", 1)[0]
                     assert (base / host_path).exists(), (service_name, host_path)
             assert service.get("image") or service.get("build"), service_name
+
+
+def test_production_caddy_profile_contract():
+    root = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    caddy = root["services"]["caddy"]
+    assert caddy["profiles"] == ["production"]
+    assert "127.0.0.1:443:443" in caddy["ports"]
+    caddyfile = (ROOT / "deploy" / "production" / "Caddyfile").read_text(encoding="utf-8")
+    assert "local_certs" in caddyfile
+    assert "localhost {" in caddyfile
+    assert "127.0.0.1" not in caddyfile.split("localhost {", 1)[0]
+    assert "reverse_proxy netpulse:8770" in caddyfile
+    assert "Strict-Transport-Security" in caddyfile
+    assert "X-Frame-Options" in caddyfile
+    assert "X-Content-Type-Options" in caddyfile
+    assert "Permissions-Policy" in caddyfile
+    assert "redir https://localhost" in caddyfile
+
+
+def test_kubernetes_and_helm_contract():
+    manifest = (ROOT / "deploy" / "kubernetes" / "netpulse.yaml").read_text(encoding="utf-8")
+    assert "kind: Deployment" in manifest
+    assert "readinessProbe:" in manifest
+    assert "livenessProbe:" in manifest
+    assert "kind: PersistentVolumeClaim" in manifest
+    chart = (ROOT / "deploy" / "helm" / "Chart.yaml").read_text(encoding="utf-8")
+    assert "name: netpulse" in chart
+    assert (ROOT / "deploy" / "helm" / "templates" / "deployment.yaml").is_file()
+    assert (ROOT / "deploy" / "helm" / "templates" / "service.yaml").is_file()
+
+
+def test_docker_runtime_is_non_root():
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "adduser --system --ingroup netpulse" in dockerfile
+    assert "USER netpulse" in dockerfile
+
+
+def test_otel_enterprise_profile_contract():
+    root = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    collector = root["services"]["otel-collector"]
+    assert collector["profiles"] == ["enterprise"]
+    assert "127.0.0.1:4317:4317" in collector["ports"]
+    assert "127.0.0.1:4318:4318" in collector["ports"]
+    config = (ROOT / "deploy" / "otel" / "otelcol.yaml").read_text(encoding="utf-8")
+    assert "receivers:" in config
+    assert "otlp:" in config
+    assert "traces:" in config
+    assert "metrics:" in config
+    assert "logs:" in config
+
+
+def test_redis_enterprise_profile_contract():
+    root = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    redis = root["services"]["redis"]
+    assert redis["profiles"] == ["enterprise"]
+    assert redis["image"] == "redis:8.4-alpine"
+    assert "redis_password" in redis["secrets"]
+    assert "appendonly" in " ".join(redis["command"])
+    assert "redis_password.txt" in root["secrets"]["redis_password"]["file"]
+
+
+def test_postgres_enterprise_profile_contract():
+    root = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    postgres = root["services"]["postgres"]
+    assert postgres["profiles"] == ["enterprise"]
+    assert postgres["image"] == "postgres:18.1"
+    assert "postgres_password" in postgres["secrets"]
+    assert (ROOT / "deploy" / "postgres" / "init.sql").is_file()
+    gitignore = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert "deploy/postgres/secrets/" in gitignore
+
+
+def test_sqlite_postgres_export_contract(tmp_path):
+    import importlib.util
+    import sqlite3
+
+    source = tmp_path / "network_stats.db"
+    connection = sqlite3.connect(source)
+    connection.execute("CREATE TABLE traffic (id INTEGER PRIMARY KEY, timestamp TEXT, speed REAL)")
+    connection.execute("INSERT INTO traffic(timestamp,speed) VALUES (?,?)", ("2026-12-23T00:00:00Z", 1.25))
+    connection.commit()
+    connection.close()
+
+    script = ROOT / "deploy" / "postgres" / "export_sqlite.py"
+    spec = importlib.util.spec_from_file_location("netpulse_pg_export", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    output = tmp_path / "export.json"
+    destination, counts = module.export_database(source, output)
+    payload = __import__("json").loads(destination.read_text(encoding="utf-8"))
+    assert counts["traffic"] == 1
+    assert payload["traffic"][0]["speed"] == 1.25
 
 
 def test_init_secrets_creates_distinct_ascii_files_without_overwrite(tmp_path):

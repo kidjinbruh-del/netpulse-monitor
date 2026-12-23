@@ -6,12 +6,14 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping procps && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt requirements-dev.txt ./
-RUN python -m pip install --no-cache-dir -r requirements.txt -r requirements-dev.txt
+RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements.txt -r requirements-dev.txt
 COPY . .
 
 # Runtime data (config.json, network_stats.db, logs, backups) lives in the volume.
-RUN mkdir -p /data
+RUN mkdir -p /data && addgroup --system netpulse && adduser --system --ingroup netpulse --home /data netpulse
+RUN chown -R netpulse:netpulse /data
 WORKDIR /data
+USER netpulse
 VOLUME ["/data"]
 EXPOSE 8770
 

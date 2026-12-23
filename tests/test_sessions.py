@@ -120,6 +120,45 @@ def test_session_cookie_logout_clears():
         assert "path=/" in lower, f"Path=/ отсутствует при logout: {cookie}"
 
 
+def test_refresh_rotates_refresh_and_csrf_tokens():
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        code, body, _ = _post_raw(base + "/api/login", {"token": "master"})
+        assert code == 200
+        login = json.loads(body)
+        old_refresh = login["refresh_token"]
+        old_csrf = login["csrf_token"]
+
+        code, body = _post(base + "/api/refresh", {"refresh_token": old_refresh})
+        assert code == 200
+        rotated = json.loads(body)
+        assert rotated["refresh_token"] != old_refresh
+        assert rotated["csrf_token"] != old_csrf
+
+        code, body = _post(base + "/api/refresh", {"refresh_token": old_refresh})
+        assert code == 401
+
+
+def test_sessions_revoke_all_for_current_user():
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        code, body, hdrs = _post_raw(base + "/api/login", {"token": "master"})
+        assert code == 200
+        login = json.loads(body)
+        csrf = login["csrf_token"]
+        cookie = _get_cookie_header(hdrs)
+
+        code, body, _ = _post_raw(base + "/api/sessionsrevoke", {},
+                                  {"Cookie": cookie, "X-CSRF-Token": csrf})
+        assert code == 200
+
+        code, body, _ = _post_raw(base + "/api/refresh", {
+            "refresh_token": login["refresh_token"]}, {"Cookie": cookie})
+        assert code == 401
+
+
 def test_login_returns_csrf_token():
     """При логине с включёнными сессиями возвращается csrf_token в JSON."""
     with server({"web_auth_enabled": True, "web_token": "master",

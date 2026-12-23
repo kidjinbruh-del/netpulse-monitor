@@ -33,6 +33,9 @@ TASK_*.md
 # Local integration credentials and private CAs
 .env
 deploy/observability/secrets/
+deploy/postgres/secrets/
+deploy/postgres/export.json
+deploy/redis/secrets/
 router-ca*.pem
 node_modules/
 test-results/
