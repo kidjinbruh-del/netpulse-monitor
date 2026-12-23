@@ -74,6 +74,7 @@
 - Начато разделение монолитного `server.py`: добавлены тонкие API-адаптеры `health`, `auth`, `settings` и `backup` с сохранением существующих endpoint-контрактов.
 
 ### Added
+- PostgreSQL migration foundation: Alembic configuration, initial migration, SQL compatibility helpers and contract tests. SQLite remains active runtime backend.
 - PostgreSQL enterprise profile and SQLite export migration contract.
 - Redis enterprise profile with Docker secret-backed password.
 - OpenTelemetry Collector profile for OTLP traces, metrics and logs.
