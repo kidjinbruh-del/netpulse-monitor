@@ -69,6 +69,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- Сессионная авторизация завершает сквозную CSRF-интеграцию: frontend хранит и отправляет `X-CSRF-Token`, очищает access/refresh/CSRF данные при logout и обновляет CSRF-токен при refresh.
+
 ### Changed
 - Подсистема P2P-меша (`netpulse/p2p_core/`, `netpulse/mesh.py`,
   `rust_engine/`, `start_all.ps1`, вкладка Mesh) удалена. Вместо неё

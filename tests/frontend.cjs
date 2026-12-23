@@ -10,10 +10,12 @@ const path = require('node:path');
     localStorage:{getItem(){throw Error('disabled');},setItem(){throw Error('disabled');}},
     fetch:async(url,opts)=>{requests.push([url,opts]);return {ok:true,status:200,json:async()=>({ok:true})};}};
   vm.createContext(context);vm.runInContext(source+'\nthis.transport={Auth,apiGet,apiPost,timedFetch,UnauthorizedError};',context);
-  const t=context.transport;t.Auth.set('private-token');
+  const t=context.transport;t.Auth.set('private-token');t.Auth.setCsrf('csrf-private');
   assert.equal(t.Auth.get(),'private-token');assert.equal(t.Auth.suffix('/export?x=1'),'');
   await t.apiGet('state');await t.apiPost('journaladd',{text:'test'});
   assert.equal(requests[0][0],'/api/state');assert.equal(requests[0][1].headers['X-Auth'],'private-token');
+  assert.equal(requests[1][1].headers['X-CSRF-Token'],'csrf-private');
+  await t.apiPost('logout',{});assert.equal(t.Auth.get(),'');assert.equal(t.Auth.getRefresh(),'');assert.equal(t.Auth.getCsrf(),'');
   assert(!requests.some(([url])=>url.includes('private-token')));
   context.fetch=async()=>({status:401,ok:false});await assert.rejects(t.apiGet('state'),t.UnauthorizedError);
   context.fetch=async()=>{const e=new Error('aborted');e.name='AbortError';throw e;};

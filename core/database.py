@@ -318,6 +318,13 @@ class DatabaseManager:
             if 'resolved' not in columns:
                 conn.execute("ALTER TABLE security_log ADD COLUMN resolved INTEGER DEFAULT 0")
 
+            # T2 + CSRF: токен защиты от подделки межсайтовых запросов,
+            # привязанный к серверной сессии.
+            cursor = conn.execute("PRAGMA table_info(auth_sessions)")
+            columns = [row[1] for row in cursor.fetchall()]
+            if 'csrf_token' not in columns:
+                conn.execute("ALTER TABLE auth_sessions ADD COLUMN csrf_token TEXT")
+
             # UTC-миграция: старые записи помечаются tz_naive = 1 (localtime),
             # новые записи помечаются явно tz_naive = 0 (UTC).
             for table in self.ALLOWED_TABLES:

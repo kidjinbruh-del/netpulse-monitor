@@ -10,7 +10,8 @@ from tests.test_netpulse import _get, _post
 DDL = """CREATE TABLE IF NOT EXISTS auth_sessions (
     token TEXT PRIMARY KEY, refresh_token TEXT,
     user TEXT, role TEXT, ip TEXT,
-    expires_at REAL, refresh_expires_at REAL, created_at REAL)"""
+    expires_at REAL, refresh_expires_at REAL, created_at REAL,
+    csrf_token TEXT)"""
 
 
 def _post_raw(url, body, headers=None):
@@ -117,3 +118,77 @@ def test_session_cookie_logout_clears():
         lower = cookie.lower()
         assert "max-age=0" in lower, f"Max-Age=0 отсутствует при logout: {cookie}"
         assert "path=/" in lower, f"Path=/ отсутствует при logout: {cookie}"
+
+
+def test_login_returns_csrf_token():
+    """При логине с включёнными сессиями возвращается csrf_token в JSON."""
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        code, body, _ = _post_raw(base + "/api/login", {"token": "master"})
+        assert code == 200, body
+        data = json.loads(body)
+        assert "csrf_token" in data, f"csrf_token отсутствует в ответе логина: {data}"
+        assert isinstance(data["csrf_token"], str) and len(data["csrf_token"]) > 0
+
+
+def test_csrf_required_for_session_mutation():
+    """POST через сессионную куку без X-CSRF-Token -> 403."""
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        code, body, hdrs = _post_raw(base + "/api/login", {"token": "master"})
+        assert code == 200, body
+        cookie = _get_cookie_header(hdrs)
+        assert cookie, "Set-Cookie отсутствует при логине"
+
+        # POST с сессионной кукой, без X-CSRF-Token -> 403
+        code, body, _ = _post_raw(base + "/api/alertsack", {},
+                                  {"Cookie": cookie})
+        assert code == 403, f"ожидался 403 без X-CSRF-Token, получен {code}: {body}"
+        assert "csrf" in body.lower(), f"ожидалась ошибка csrf, получено: {body}"
+
+
+def test_csrf_valid_token_allowed():
+    """POST через сессионную куку с правильным X-CSRF-Token -> 200."""
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        code, body, hdrs = _post_raw(base + "/api/login", {"token": "master"})
+        assert code == 200, body
+        data = json.loads(body)
+        cookie = _get_cookie_header(hdrs)
+        csrf_token = data["csrf_token"]
+
+        # POST с сессионной кукой + X-CSRF-Token -> 200
+        code, body, _ = _post_raw(base + "/api/alertsack", {},
+                                  {"Cookie": cookie,
+                                   "X-CSRF-Token": csrf_token})
+        assert code == 200, f"ожидался 200 с X-CSRF-Token, получен {code}: {body}"
+
+
+def test_csrf_not_required_for_x_auth():
+    """POST с X-Auth (не сессия) не требует X-CSRF-Token."""
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        # X-Auth с master-токеном, без cookie, без X-CSRF-Token -> 200
+        code, body, _ = _post_raw(base + "/api/alertsack", {},
+                                  {"X-Auth": "master"})
+        assert code == 200, f"ожидался 200 с X-Auth без X-CSRF-Token, получен {code}: {body}"
+
+
+def test_csrf_invalid_token_rejected():
+    """POST через сессионную куку с неверным X-CSRF-Token -> 403."""
+    with server({"web_auth_enabled": True, "web_token": "master",
+                 "auth": {"sessions_enabled": True}}) as (httpd, base):
+        httpd.svc.db.execute(DDL)
+        code, body, hdrs = _post_raw(base + "/api/login", {"token": "master"})
+        assert code == 200, body
+        cookie = _get_cookie_header(hdrs)
+
+        # POST с сессионной кукой + неверный X-CSRF-Token -> 403
+        code, body, _ = _post_raw(base + "/api/alertsack", {},
+                                  {"Cookie": cookie,
+                                   "X-CSRF-Token": "wrong-token"})
+        assert code == 403, f"ожидался 403 с неверным X-CSRF-Token, получен {code}: {body}"

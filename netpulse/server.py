@@ -1924,6 +1924,16 @@ class Handler(BaseHTTPRequestHandler):
                 if s and hmac.compare_digest(s.encode("utf-8"),
                                              tok.encode("utf-8")):
                     return (name, role)
+        # T2: токен из сессионной cookie np_session.
+        if (self.api.cfg.get('auth') or {}).get('sessions_enabled'):
+            cookie = self.headers.get("Cookie") or ""
+            for part in cookie.split(";"):
+                part = part.strip()
+                if part.startswith("np_session="):
+                    session_token = part[len("np_session="):]
+                    if session_token:
+                        supplied.append(session_token)
+                    break
         # T2: короткоживущий access-токен из серверной сессии.
         if (self.api.cfg.get('auth') or {}).get('sessions_enabled'):
             db = getattr(self.api.svc, 'db', None)
@@ -1995,7 +2005,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Access-Control-Request-Headers"):
                 self.send_header(
                     "Access-Control-Allow-Headers",
-                    "Content-Type, X-Auth")
+                    "Content-Type, X-Auth, X-CSRF-Token")
             if self.headers.get("Access-Control-Request-Method"):
                 self.send_header(
                     "Access-Control-Allow-Methods",
@@ -2367,9 +2377,47 @@ new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
                 self._send_json(
                     {"error": "csrf: недопустимый Origin"}, 403)
                 return
+
+            # CSRF / X-Auth логика:
+            # - X-Auth (bearer-токен в заголовке) не уязвим к CSRF — проверка не нужна.
+            # - Сессионная кука (np_session) уязвима к CSRF — требуем X-CSRF-Token.
+            # Если есть валидная сессия через cookie + верный X-CSRF-Token, X-Auth не обязателен.
+            has_xauth = bool(self.headers.get("X-Auth"))
+            has_cookie = bool(self.headers.get("Cookie"))
+            session_via_cookie = False
+            if has_cookie and not has_xauth:
+                csrf_cfg = (self.api.cfg.get("web_session") or {})
+                if csrf_cfg.get("csrf_enabled", True):
+                    csrf_token = self.headers.get("X-CSRF-Token") or ""
+                    session_token = None
+                    for part in (self.headers.get("Cookie") or "").split(";"):
+                        part = part.strip()
+                        if part.startswith("np_session="):
+                            session_token = part[len("np_session="):]
+                            break
+                    db_svc = getattr(self.api.svc, 'db', None)
+                    if session_token and db_svc:
+                        row = db_svc.execute(
+                            "SELECT csrf_token FROM auth_sessions WHERE token=?",
+                            (session_token,), fetch=True)
+                        if (row and row[0].get("csrf_token")
+                                and row[0]["csrf_token"] == csrf_token):
+                            session_via_cookie = True
+                        else:
+                            self._send_json(
+                                {"error": "csrf: неверный или отсутствующий токен"}, 403)
+                            return
+                    elif not session_token:
+                        self._send_json({"error": "csrf: сессия не найдена"}, 403)
+                        return
+                else:
+                    # CSRF отключён в конфиге, кука достаточна
+                    session_via_cookie = True
+
             # X-Auth обязателен только при включённой авторизации
+            # и только если нет валидной сессии через cookie
             if (self.api.cfg.get("web_auth_enabled") and not receiver_authorized
-                    and not self.headers.get("X-Auth")):
+                    and not has_xauth and not session_via_cookie):
                 self._send_json({"error": "нужен заголовок X-Auth"}, 403)
                 return
 
@@ -2439,17 +2487,19 @@ new SwaggerUIBundle({ url: '/api/swagger', dom_id:'#swagger', deepLinking:true,
                         access = secrets.token_urlsafe(32)
                         refresh = secrets.token_urlsafe(32)
                         issued = time.time()
+                        csrf_token = secrets.token_urlsafe(32)
                         db.execute(
                             "INSERT INTO auth_sessions "
                             "(token, refresh_token, user, role, ip, expires_at, "
-                            "refresh_expires_at, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                            "refresh_expires_at, created_at, csrf_token) VALUES (?,?,?,?,?,?,?,?,?)",
                             (access, refresh, nm, role, ip,
                              issued + SESSION_ACCESS_SEC,
-                             issued + SESSION_REFRESH_SEC, issued))
+                             issued + SESSION_REFRESH_SEC, issued, csrf_token))
                         cookie_token = access
                         max_age = SESSION_ACCESS_SEC
                         extra = {"access_token": access, "refresh_token": refresh,
-                                 "expires_at": issued + SESSION_ACCESS_SEC}
+                                 "expires_at": issued + SESSION_ACCESS_SEC,
+                                 "csrf_token": csrf_token}
                     self.send_response(200)
                     self.send_header("Content-Type",
                                      "application/json; charset=utf-8")

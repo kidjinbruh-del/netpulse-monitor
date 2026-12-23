@@ -177,6 +177,7 @@ DEFAULTS = {
         "cookie_http_only": True,    # JS не читает сессионную куку
         "cookie_path": "/",
         "cookie_name": "np_session",
+        "csrf_enabled": True,        # требовать X-CSRF-Token для мутирующих запросов через сессию
     }
 }
 

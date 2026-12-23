@@ -32,6 +32,13 @@ const Auth = {
   set(t) { Storage.setItem("np-token", t); },
   getRefresh() { return Storage.getItem("np-refresh") || ""; },
   setRefresh(t) { Storage.setItem("np-refresh", t || ""); },
+  getCsrf() { return Storage.getItem("np-csrf") || ""; },
+  setCsrf(t) { Storage.setItem("np-csrf", t || ""); },
+  clear() {
+    Storage.setItem("np-token", "");
+    Storage.setItem("np-refresh", "");
+    Storage.setItem("np-csrf", "");
+  },
   suffix() { return ""; }, // Credentials belong in headers/cookies, never in URLs.
 };
 
@@ -67,9 +74,11 @@ async function apiGet(path) {
   return r.json();
 }
 async function apiPost(path, body = {}) {
+  const headers = { "Content-Type": "application/json", "X-Auth": Auth.get() };
+  if (Auth.getCsrf()) headers["X-CSRF-Token"] = Auth.getCsrf();
   const r = await timedFetch("/api/" + path + Auth.suffix(path), {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Auth": Auth.get() },
+    headers,
     body: JSON.stringify(body),
   });
   if (r.status === 401) {
@@ -77,7 +86,9 @@ async function apiPost(path, body = {}) {
     throw new UnauthorizedError();
   }
   if (!r.ok) throw await apiError(r, path);
-  return r.json();
+  const data = await r.json();
+  if (path === "logout") Auth.clear();
+  return data;
 }
 async function tryRefresh() {
   const refresh = Auth.getRefresh();
@@ -92,6 +103,7 @@ async function tryRefresh() {
     const data = await r.json();
     Auth.set(data.access_token);
     Auth.setRefresh(data.refresh_token || refresh);
+    if (data.csrf_token) Auth.setCsrf(data.csrf_token);
     return true;
   } catch (_) { return false; }
 }
@@ -488,6 +500,7 @@ const UI = {
       // При включённых сессиях сервер выдаёт короткоживущий access-токен.
       Auth.set(result.access_token || t);
       Auth.setRefresh(result.refresh_token || "");
+      Auth.setCsrf(result.csrf_token || "");
       $("login-overlay").classList.add("hidden");
       $("login-error").textContent = "";
       location.reload();
