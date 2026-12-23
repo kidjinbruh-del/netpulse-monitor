@@ -3,3 +3,6 @@ pytest>=8,<10
 cryptography>=44
 prometheus-client>=0.21
 PyYAML>=6.0.0
+psycopg[binary]>=3.2
+SQLAlchemy>=2.0
+alembic>=1.14

@@ -7,6 +7,8 @@ import queue
 import threading
 import time
 import logging
+import os
+from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -57,6 +59,9 @@ class DatabaseManager:
     def __init__(self, db_path=DB_PATH, pool_size=3):
         if pool_size < 1:
             raise ValueError("pool_size must be positive")
+        self.backend = os.environ.get('NETPULSE_DB_BACKEND', 'sqlite').lower()
+        if str(db_path).startswith(('postgresql://', 'postgres://')):
+            self.backend = 'postgresql'
         self.db_path = db_path
         self._pool = queue.Queue(maxsize=pool_size)
         self._lock = threading.RLock()
@@ -74,7 +79,35 @@ class DatabaseManager:
         if not self._pool.empty():
             self.init_db()
     
+    def _init_postgres(self):
+        schema_file = Path(__file__).resolve().parents[1] / 'deploy' / 'postgres' / 'init.sql'
+        try:
+            with self.connection() as conn:
+                conn.execute(schema_file.read_text(encoding='utf-8'))
+                conn.commit()
+            logger.info('PostgreSQL schema инициализирована')
+            return True
+        except Exception as exc:
+            logger.error('Ошибка инициализации PostgreSQL: %s', exc)
+            return False
+
+    def _adapt_postgres_sql(self, query, params):
+        from core.pg_dialect import translate_sql
+        translated = translate_sql(query)
+        if isinstance(params, dict):
+            return translated, params
+        return translated, {str(i): value for i, value in enumerate(params, 1)}
+
     def _create_connection(self):
+        if self.backend == 'postgresql':
+            import psycopg
+            from psycopg.rows import dict_row
+            dsn = self.db_path if str(self.db_path).startswith(('postgresql://', 'postgres://')) \
+                else os.environ.get('NETPULSE_PG_DSN')
+            if not dsn:
+                raise RuntimeError('NETPULSE_PG_DSN or postgresql:// db_path is required')
+            conn = psycopg.connect(dsn, autocommit=False, row_factory=dict_row)
+            return conn
         conn = sqlite3.connect(self.db_path, timeout=30, check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA foreign_keys=ON")
@@ -103,7 +136,8 @@ class DatabaseManager:
             
             try:
                 conn.execute("SELECT 1")
-            except sqlite3.Error:
+            except (sqlite3.Error, Exception) as exc:
+                logger.debug("Recreating stale pooled connection: %s", exc)
                 try:
                     conn.close()
                 except:
@@ -134,6 +168,8 @@ class DatabaseManager:
 
     def init_db(self):
         """Инициализация БД"""
+        if self.backend == 'postgresql':
+            return self._init_postgres()
         try:
             with self.connection() as conn:
                 # Сначала создаём таблицы, затем мигрируем старые схемы
@@ -350,6 +386,8 @@ class DatabaseManager:
         for attempt in range(retries):
             try:
                 with self.connection() as conn:
+                    if self.backend == 'postgresql':
+                        query, params = self._adapt_postgres_sql(query, params)
                     cursor = conn.execute(query, params)
                     if fetch:
                         return [dict(row) for row in cursor.fetchall()]
@@ -378,6 +416,13 @@ class DatabaseManager:
         for attempt in range(retries):
             try:
                 with self.connection() as conn:
+                    if self.backend == 'postgresql':
+                        from core.pg_dialect import translate_sql
+                        query = translate_sql(query)
+                        params_list = [
+                            p if isinstance(p, dict) else {str(i): v for i, v in enumerate(p, 1)}
+                            for p in params_list
+                        ]
                     conn.executemany(query, params_list)
                     conn.commit()
                     return True
@@ -408,6 +453,22 @@ class DatabaseManager:
         except (ValueError, TypeError):
             days = 30
         
+        if self.backend == 'postgresql':
+            try:
+                with self.connection() as conn:
+                    deleted_total = 0
+                    cutoff = self.safe_cutoff(days=days)
+                    for table in self.ALLOWED_TABLES:
+                        cursor = conn.execute(
+                            f"DELETE FROM {table} WHERE timestamp < %(cutoff)s",
+                            {'cutoff': cutoff})
+                        deleted_total += cursor.rowcount
+                    conn.commit()
+                    return True
+            except Exception as exc:
+                logger.error('Ошибка очистки PostgreSQL: %s', exc)
+                return False
+
         try:
             with self.connection() as conn:
                 deleted_total = 0
@@ -465,7 +526,8 @@ class DatabaseManager:
                 except queue.Empty:
                     break
                 try:
-                    conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
+                    if self.backend != 'postgresql':
+                        conn.execute("PRAGMA wal_checkpoint(PASSIVE)")
                 except sqlite3.Error:
                     pass
                 finally:
