@@ -1,0 +1,26 @@
+{
+    local_certs
+}
+
+localhost {
+    reverse_proxy netpulse:8770 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-Host {host}
+        header_up X-Real-IP {remote_host}
+    }
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Frame-Options "DENY"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+        -Server
+    }
+
+    encode zstd gzip
+}
+
+http://localhost, http://127.0.0.1 {
+    redir https://localhost{uri} permanent
+}

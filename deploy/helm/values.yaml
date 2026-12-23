@@ -1,0 +1,11 @@
+replicaCount: 1
+image:
+  repository: netpulse/netpulse
+  tag: latest
+  pullPolicy: IfNotPresent
+service:
+  port: 8770
+persistence:
+  enabled: true
+  size: 10Gi
+resources: {}

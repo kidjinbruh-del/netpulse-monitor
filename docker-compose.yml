@@ -1,4 +1,59 @@
 services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0
+    profiles: [enterprise]
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./deploy/otel/otelcol.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+    restart: unless-stopped
+
+  redis:
+    image: redis:8.4-alpine
+    profiles: [enterprise]
+    command: ["sh", "-c", "redis-server --appendonly yes --requirepass $$(cat /run/secrets/redis_password)"]
+    secrets:
+      - redis_password
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:18.1
+    profiles: [enterprise]
+    environment:
+      POSTGRES_DB: netpulse
+      POSTGRES_USER: netpulse
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./deploy/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10.2
+    profiles: [production]
+    ports:
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:443:443/udp"
+    volumes:
+      - ./deploy/production/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      netpulse:
+        condition: service_healthy
+    restart: unless-stopped
+
   netpulse:
     build: .
     ports:
@@ -65,12 +120,20 @@ services:
     restart: unless-stopped
 
 volumes:
+  redis-data:
+  postgres-data:
   netpulse-data:
+  caddy-data:
+  caddy-config:
   prometheus-data:
   grafana-data:
   alertmanager-data:
 
 secrets:
+  redis_password:
+    file: ./deploy/redis/secrets/redis_password.txt
+  postgres_password:
+    file: ./deploy/postgres/secrets/postgres_password.txt
   netpulse_metrics_token:
     file: ./deploy/observability/secrets/netpulse_metrics_token.txt
   netpulse_alertmanager_token:

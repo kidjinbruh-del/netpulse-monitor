@@ -1132,10 +1132,17 @@ class Api:
         if not rows or float(rows[0]["refresh_expires_at"]) <= now:
             return (401, {"ok": False, "error": "invalid or expired refresh token"})
         access = secrets.token_urlsafe(32)
+        next_refresh = secrets.token_urlsafe(32)
+        next_csrf = secrets.token_urlsafe(32)
         expires = now + SESSION_ACCESS_SEC
-        db.execute("UPDATE auth_sessions SET token=?, expires_at=? WHERE refresh_token=?",
-                   (access, expires, refresh))
-        return {"ok": True, "access_token": access, "expires_at": expires,
+        refresh_expires = now + SESSION_REFRESH_SEC
+        db.execute(
+            "UPDATE auth_sessions SET token=?, refresh_token=?, refresh_expires_at=?, "
+            "expires_at=?, csrf_token=? WHERE refresh_token=?",
+            (access, next_refresh, refresh_expires, expires, next_csrf, refresh))
+        return {"ok": True, "access_token": access,
+                "refresh_token": next_refresh, "csrf_token": next_csrf,
+                "expires_at": expires,
                 "user": rows[0]["user"], "role": rows[0]["role"]}
 
     def logout(self, q):
@@ -1149,6 +1156,36 @@ class Api:
                 db.execute("DELETE FROM auth_sessions WHERE token=?", (access,))
             if refresh:
                 db.execute("DELETE FROM auth_sessions WHERE refresh_token=?", (refresh,))
+            db.execute("DELETE FROM auth_sessions WHERE expires_at < ? AND refresh_expires_at < ?",
+                       (time.time(), time.time()))
+        return {"ok": True}
+
+    def sessions_get(self, q):
+        """Список активных сессий текущего пользователя без секретов."""
+        db = getattr(self.svc, "db", None)
+        if db is None:
+            return {"sessions": []}
+        now = time.time()
+        db.execute("DELETE FROM auth_sessions WHERE refresh_expires_at < ?", (now,))
+        actor = getattr(self, "_cached_actor", None)
+        if not actor:
+            return {"sessions": []}
+        rows = db.execute(
+            "SELECT created_at, expires_at, refresh_expires_at, ip, role FROM auth_sessions "
+            "WHERE user=? ORDER BY created_at DESC", (actor,), fetch=True) or []
+        return {"sessions": [
+            {"created_at": r["created_at"], "expires_at": r["expires_at"],
+             "refresh_expires_at": r["refresh_expires_at"], "ip": r["ip"], "role": r["role"]}
+            for r in rows
+        ]}
+
+    def sessions_revoke(self, q):
+        """Отозвать все сессии текущего пользователя."""
+        db = getattr(self.svc, "db", None)
+        actor = getattr(self, "_cached_actor", None)
+        if db is None or not actor:
+            return {"ok": False}
+        db.execute("DELETE FROM auth_sessions WHERE user=?", (actor,))
         return {"ok": True}
 
     def backup_run(self, q):
@@ -1849,10 +1886,11 @@ ROUTES_GET = {
     "cvestatus": "cve_status", "proxmox": "proxmox_status",
     "reportpdf": "report_pdf",
     "clusterstatus": "cluster_status",
+    "sessions": "sessions_get",
 }
 ROUTES_POST = {
     'devicemeta': 'device_metadata', 'incidentchange': 'incident_change', 'incidentcreate': 'incident_create',
-    'refresh': 'refresh', 'logout': 'logout',
+    'refresh': 'refresh', 'logout': 'logout', 'sessionsrevoke': 'sessions_revoke',
     'alertmanager': 'alertmanager_receive',
     'devicesave': 'device_save', 'deviceprobe': 'device_probe', 'notificationtest': 'notifications_test',
     "settings": "settings_post",

@@ -1,0 +1,6 @@
+apiVersion: v2
+name: netpulse
+description: NetPulse local network monitoring
+type: application
+version: 0.1.0
+appVersion: "2.9.0"
