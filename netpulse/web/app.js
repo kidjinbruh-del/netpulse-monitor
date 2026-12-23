@@ -332,7 +332,7 @@ const VIEW_TITLES = {
   cluster: "Серверный кластер",
   capture: "Захват пакетов",
   security: "Безопасность и IDS", ai: "Аномалии и прогнозы", alerts: "Уведомления",
-  history: "История", settings: "Настройки", sysadmin: "Сисадмин",
+  history: "История", settings: "Настройки", sysadmin: "Контроль инфраструктуры",
 };
 
 const UI = {
