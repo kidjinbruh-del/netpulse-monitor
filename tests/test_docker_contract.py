@@ -93,6 +93,13 @@ def test_kubernetes_and_helm_contract():
     assert (ROOT / "deploy" / "helm" / "templates" / "service.yaml").is_file()
 
 
+def test_observability_compose_resolves_netpulse_host_gateway():
+    observability = yaml.safe_load(
+        (ROOT / 'deploy' / 'observability' / 'compose.yml').read_text(encoding='utf-8'))
+    for service in ('prometheus', 'alertmanager'):
+        assert 'netpulse:host-gateway' in observability['services'][service]['extra_hosts']
+
+
 def test_docker_runtime_is_non_root():
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
     assert "adduser --system --ingroup netpulse" in dockerfile

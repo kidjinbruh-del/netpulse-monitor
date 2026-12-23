@@ -3,7 +3,7 @@ services:
     image: prom/prometheus:v3.15.1
     restart: unless-stopped
     ports: ['127.0.0.1:9090:9090']
-    extra_hosts: ['host.docker.internal:host-gateway']
+    extra_hosts: ['host.docker.internal:host-gateway', 'netpulse:host-gateway']
     volumes:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -14,7 +14,7 @@ services:
     image: prom/alertmanager:v0.34.2
     restart: unless-stopped
     ports: ['127.0.0.1:9093:9093']
-    extra_hosts: ['host.docker.internal:host-gateway']
+    extra_hosts: ['host.docker.internal:host-gateway', 'netpulse:host-gateway']
     secrets: [netpulse_alertmanager_token]
     volumes:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
