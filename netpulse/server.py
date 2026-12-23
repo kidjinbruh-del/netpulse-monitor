@@ -38,6 +38,7 @@ from .l2map import mac_iso
 from .health import report as health_report
 from . import onboarding
 from .cluster_journal import JournalUnavailable
+from .api.health import health_routes
 import logging
 
 logger = logging.getLogger(__name__)
@@ -1092,6 +1093,10 @@ class Api:
     # ----- настройки / бэкапы -----
 
     def settings_get(self, q):
+        from .api.settings import settings_routes
+        return settings_routes["settings_get"](self, q)
+
+    def settings_get_legacy(self, q):
         cfg = redact_audit(json.loads(json.dumps(self.cfg)))
         if (cfg.get('webhook') or {}).get('url'):
             cfg['webhook']['url'] = '***'
@@ -1099,6 +1104,10 @@ class Api:
         return cfg
 
     def settings_post(self, q):
+        from .api.settings import settings_routes
+        return settings_routes["settings_post"](self, q)
+
+    def settings_post_legacy(self, q):
         body = self._read_body()
         regen = body.pop("_regen_token", False)
         for key in PROTECTED_SETTINGS:
@@ -1117,6 +1126,10 @@ class Api:
         return result
 
     def refresh(self, q):
+        from .api.auth import auth_routes
+        return auth_routes["refresh"](self, q)
+
+    def refresh_legacy(self, q):
         """T2: обмен refresh-токена на новый access-токен."""
         if not (self.cfg.get('auth') or {}).get('sessions_enabled'):
             return (403, {"ok": False, "error": "sessions disabled"})
@@ -1146,6 +1159,10 @@ class Api:
                 "user": rows[0]["user"], "role": rows[0]["role"]}
 
     def logout(self, q):
+        from .api.auth import auth_routes
+        return auth_routes["logout"](self, q)
+
+    def logout_legacy(self, q):
         """T2: отзыв сессии по access и/или refresh токену."""
         body = self._read_body()
         access = str(body.get("access_token") or "").strip()
@@ -1161,6 +1178,10 @@ class Api:
         return {"ok": True}
 
     def sessions_get(self, q):
+        from .api.auth import auth_routes
+        return auth_routes["sessions"](self, q)
+
+    def sessions_get_legacy(self, q):
         """Список активных сессий текущего пользователя без секретов."""
         db = getattr(self.svc, "db", None)
         if db is None:
@@ -1180,6 +1201,10 @@ class Api:
         ]}
 
     def sessions_revoke(self, q):
+        from .api.auth import auth_routes
+        return auth_routes["sessionsrevoke"](self, q)
+
+    def sessions_revoke_legacy(self, q):
         """Отозвать все сессии текущего пользователя."""
         db = getattr(self.svc, "db", None)
         actor = getattr(self, "_cached_actor", None)
@@ -1189,15 +1214,27 @@ class Api:
         return {"ok": True}
 
     def backup_run(self, q):
+        from .api.backup import backup_routes
+        return backup_routes["run"](self, q)
+
+    def backup_run_legacy(self, q):
         res = self.backup.run_backup_now()
         if res.get("ok"):
             self.backup.rotate(int(self.cfg.get("backup", {}).get("keep", 7)))
         return res
 
     def backup_job(self, q):
-        return {'job': submit_job(lambda: self.backup_run({}))}
+        from .api.backup import backup_routes
+        return backup_routes["job"](self, q)
+
+    def backup_job_legacy(self, q):
+        return {'job': submit_job(lambda: self.backup_run_legacy({}))}
 
     def backup_verify(self, q):
+        from .api.backup import backup_routes
+        return backup_routes["verify"](self, q)
+
+    def backup_verify_legacy(self, q):
         from .recovery import inspect
         name = self._read_body().get('name', '')
         if not isinstance(name, str) or not name or Path(name).name != name or not name.endswith('.zip'):
@@ -1209,6 +1246,10 @@ class Api:
         return {'job': submit_job(lambda: inspect(archive))}
 
     def backup_list(self, q):
+        from .api.backup import backup_routes
+        return backup_routes["list"](self, q)
+
+    def backup_list_legacy(self, q):
         d = self.cfg.get("backup", {}).get("dir", "C:\\Backups")
         try:
             files = sorted((f for f in os.listdir(d)
@@ -1398,6 +1439,10 @@ class Api:
         return (code, res)
 
     def backup_status_list(self, q):
+        from .api.backup import backup_routes
+        return backup_routes["status"](self, q)
+
+    def backup_status_list_legacy(self, q):
         return {"backups": self.svc.backupwatch.status_list(),
                 "enabled": bool(self.cfg.get("backupwatch", {})
                                 .get("enabled"))}
@@ -1741,6 +1786,9 @@ class Api:
         return result
 
     def health_get(self, q):
+        return health_routes["health"](self, q)
+
+    def health_get_legacy(self, q):
         return health_report(self.svc)
 
     def mikrotik_status(self, q):
@@ -1769,6 +1817,9 @@ class Api:
         return self.svc.weekly_report_text_ep()
 
     def selftest(self, q):
+        return health_routes["selftest"](self, q)
+
+    def selftest_legacy(self, q):
         checks = []
 
         def add(name, ok, info=""):
@@ -1815,6 +1866,9 @@ class Api:
         return {"ok": ok_all, "version": __version__, "checks": checks}
 
     def meta(self, q):
+        return health_routes["meta"](self, q)
+
+    def meta_legacy(self, q):
         try:
             cfg = redact_audit(json.loads(json.dumps(self.cfg)))
             if (cfg.get("webhook") or {}).get("url"):

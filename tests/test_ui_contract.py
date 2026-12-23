@@ -5,6 +5,13 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "netpulse" / "web"
 
 
+def test_sysadmin_infrastructure_control_label_contract():
+    html = (ROOT / "netpulse" / "web" / "index.html").read_text(encoding="utf-8")
+    app = (ROOT / "netpulse" / "web" / "app.js").read_text(encoding="utf-8")
+    assert "Контроль инфраструктуры" in html
+    assert 'sysadmin: "Контроль инфраструктуры"' in app
+
+
 def test_sysadmin_empty_states_contract():
     js = (WEB / "app.js").read_text(encoding="utf-8")
     css = (WEB / "style.css").read_text(encoding="utf-8")
