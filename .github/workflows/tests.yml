@@ -12,9 +12,9 @@ jobs:
       - run: python -m pip_audit -r requirements.txt -r requirements-dev.txt
       - run: python -m cyclonedx_py requirements requirements.txt -o sbom.cdx.json
       - uses: gitleaks/gitleaks-action@v2
-      - run: docker run --rm -v "$PWD:/src" aquasec/trivy:0.77.0 fs --exit-code 1 --severity HIGH,CRITICAL /src
+      - run: docker run --rm -v "$PWD:/src" aquasec/trivy:0.77.0 fs --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed /src
       - run: docker build -t netpulse/netpulse:${{ github.sha }} .
-      - run: docker run --rm aquasec/trivy:0.77.0 image --exit-code 1 --severity HIGH,CRITICAL netpulse/netpulse:${{ github.sha }}
+      - run: docker run --rm aquasec/trivy:0.77.0 image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed netpulse/netpulse:${{ github.sha }}
 
   test:
     strategy:

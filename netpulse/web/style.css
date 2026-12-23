@@ -439,4 +439,11 @@ button, .btn { min-height: 36px; }
   .tbl-wrap { overflow-x: auto; }
   .chart-wrap canvas { height: 200px !important; }
   .btn, .mini-btn { min-height: 34px; }
+  .topbar-right { max-width: 100%; gap: 6px; flex-wrap: nowrap; }
+  .topbar-right .muted, .topbar-right .sys-pill, .topbar-right .quality-pill,
+  .topbar-right .clock { display: none; }
+  .topbar-right .pill { padding: 4px 7px; font-size: 11px; white-space: nowrap; }
+  .topbar { min-width: 0; }
+  .topbar h1 { font-size: 18px; }
+  .card { min-width: 0; overflow-x: auto; }
 }
